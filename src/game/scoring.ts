@@ -10,8 +10,6 @@ export const SCORING = {
   temperatureMax: 1000,
   /** Temperature accuracy reaches zero at this gap (in whole °C). */
   temperatureZeroGap: 25,
-  /** A round at or above this score extends the strong-round streak. */
-  strongRoundScore: 700,
 } as const;
 
 export interface ScoreComponents {

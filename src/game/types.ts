@@ -1,3 +1,5 @@
+import type { GradeTier } from './grade';
+
 export interface GeoPoint {
   lat: number;
   lon: number;
@@ -38,10 +40,9 @@ export interface RunState {
   playerName: string;
   round: number;
   target: number;
-  totalScore: number;
+  /** Sum of the rounds' base scores (0–1,000 each); multiplied once at run end. */
+  baseTotal: number;
   roundsPlayed: number;
-  strongStreak: number;
-  bestStreak: number;
   bestRound: number;
   recentTargets: number[];
   /** Personal best before this run began, used for the summary badge. */
@@ -49,8 +50,10 @@ export interface RunState {
 }
 
 export interface Stats {
+  /** Best settled run total (base total × run-grade multiplier), 0–10,000. */
   bestScore: number;
-  bestStreak: number;
+  /** Best letter grade earned on a completed five-round run. */
+  bestGrade: GradeTier | null;
   bestRound: number;
   runsPlayed: number;
 }

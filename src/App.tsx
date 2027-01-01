@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { GeoPoint, GuessResult, RunState, Stats, WeatherSnapshot } from './game/types';
-import { SCORING, scoreGuess } from './game/scoring';
+import { scoreGuess } from './game/scoring';
+import { gradeOrdinal, gradeRun } from './game/grade';
 import { pickTarget } from './game/target';
 import { isFreshSnapshot, formatSnapshotTime, clampPinLat } from './weather/grid';
 import { buildBatches, fetchWeatherSnapshot } from './weather/openMeteo';
@@ -226,10 +227,8 @@ export default function App() {
       playerName: name,
       round: 1,
       target,
-      totalScore: 0,
+      baseTotal: 0,
       roundsPlayed: 0,
-      strongStreak: 0,
-      bestStreak: 0,
       bestRound: 0,
       recentTargets: [target],
       startBestScore: statsRef.current.bestScore,
@@ -288,30 +287,22 @@ export default function App() {
     resultRef.current = roundResult;
     setResult(roundResult);
 
-    const totalScore = currentRun.totalScore + roundResult.total;
-    const strongStreak =
-      roundResult.total >= SCORING.strongRoundScore ? currentRun.strongStreak + 1 : 0;
+    // Rounds bank plain base points; the run grade's multiplier is settled once at the end.
     const nextRun: RunState = {
       ...currentRun,
-      totalScore,
+      baseTotal: currentRun.baseTotal + roundResult.total,
       roundsPlayed: currentRun.roundsPlayed + 1,
-      strongStreak,
-      bestStreak: Math.max(currentRun.bestStreak, strongStreak),
       bestRound: Math.max(currentRun.bestRound, roundResult.total),
     };
     runRef.current = nextRun;
     setRun(nextRun);
 
-    const previousStats = statsRef.current;
-    const nextStats: Stats = {
-      bestScore: Math.max(previousStats.bestScore, totalScore),
-      bestStreak: Math.max(previousStats.bestStreak, nextRun.bestStreak),
-      bestRound: Math.max(previousStats.bestRound, roundResult.total),
-      runsPlayed: previousStats.runsPlayed,
-    };
-    statsRef.current = nextStats;
-    setStats(nextStats);
-    saveStats(nextStats);
+    if (roundResult.total > statsRef.current.bestRound) {
+      const nextStats: Stats = { ...statsRef.current, bestRound: roundResult.total };
+      statsRef.current = nextStats;
+      setStats(nextStats);
+      saveStats(nextStats);
+    }
 
     phaseRef.current = 'revealing';
     setPhase('revealing');
@@ -320,9 +311,25 @@ export default function App() {
   const endRun = useCallback(() => {
     const currentPhase = phaseRef.current;
     if (currentPhase !== 'guessing' && currentPhase !== 'revealing') return;
-    if (runRef.current) {
+    const currentRun = runRef.current;
+    if (currentRun) {
       const previousStats = statsRef.current;
-      const nextStats: Stats = { ...previousStats, runsPlayed: previousStats.runsPlayed + 1 };
+      const settlement = gradeRun(currentRun.baseTotal, currentRun.roundsPlayed);
+      // Only completed five-round runs earn a letter grade; the multiplier
+      // (including the sub-1× penalty) still applies to every run.
+      const bestGrade =
+        settlement.completed &&
+        settlement.tier !== null &&
+        (previousStats.bestGrade === null ||
+          gradeOrdinal(settlement.tier) > gradeOrdinal(previousStats.bestGrade))
+          ? settlement.tier
+          : previousStats.bestGrade;
+      const nextStats: Stats = {
+        ...previousStats,
+        bestScore: Math.max(previousStats.bestScore, settlement.finalTotal),
+        bestGrade,
+        runsPlayed: previousStats.runsPlayed + 1,
+      };
       statsRef.current = nextStats;
       setStats(nextStats);
       saveStats(nextStats);
@@ -467,6 +474,13 @@ export default function App() {
   const showHud = (phase === 'guessing' || phase === 'revealing') && run !== null;
   const showResult = phase === 'revealing' && result !== null && run !== null;
   const lastUpdatedLabel = snapshot ? formatSnapshotTime(snapshot.fetchedAt) : null;
+  // The running pace is the grade of the average so far and its multiplier,
+  // shown in the HUD as "A ×1.5" — it only settles when the run ends.
+  const paceSettlement = run && run.roundsPlayed > 0 ? gradeRun(run.baseTotal, run.roundsPlayed) : null;
+  const pace =
+    paceSettlement && paceSettlement.tier !== null
+      ? { tier: paceSettlement.tier, multiplier: paceSettlement.multiplier }
+      : null;
 
   return (
     <div className={`app app--${phase}`}>
@@ -489,7 +503,8 @@ export default function App() {
             <TopBar
               round={run.round}
               totalRounds={MAX_ROUNDS}
-              totalScore={run.totalScore}
+              baseTotal={run.baseTotal}
+              pace={pace}
               onlineCount={onlineCount}
               onEndRun={endRun}
             />
@@ -548,10 +563,8 @@ export default function App() {
         <SummaryModal
           playerName={run.playerName}
           summary={{
-            totalScore: run.totalScore,
-            roundsPlayed: run.roundsPlayed,
+            ...gradeRun(run.baseTotal, run.roundsPlayed),
             bestRound: run.bestRound,
-            bestStreak: run.bestStreak,
             startBestScore: run.startBestScore,
           }}
           stats={stats}

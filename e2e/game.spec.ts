@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import type { GeoPoint } from '../src/game/types';
 import { scoreGuess } from '../src/game/scoring';
+import { formatMultiplier, formatPoints, gradeForScore, gradeRun } from '../src/game/grade';
 import { defaultView, screenToLatLon } from '../src/map/view';
 import { clampPinLat } from '../src/weather/grid';
 import { buildMockSnapshot, mockOpenMeteo } from './weatherMock';
@@ -174,6 +175,9 @@ test.describe('Isotherm', () => {
     const sheet = page.locator('.result-sheet');
     await expect(sheet).toBeVisible();
     await expect(sheet.locator('.eyebrow')).toContainText('Round 1 of 5');
+    const roundGrade = gradeForScore(expected.total);
+    await expect(sheet.locator('.grade-chip')).toHaveText(roundGrade.tier);
+    await expect(sheet.locator('.eyebrow')).toContainText(roundGrade.label);
     await expect(page.locator('.objective')).toHaveCount(0);
     await expect(page.locator('.result-total')).toHaveAttribute(
       'aria-label',
@@ -222,31 +226,39 @@ test.describe('Isotherm', () => {
     const nextTarget = readTargetText(await page.locator('.objective__num').innerText());
     expect(nextTarget).not.toBe(target);
 
-    // End the run and inspect the summary.
+    // End the run early and inspect the summary. A one-round run still gets
+    // its grade multiplier, but it is incomplete and earns no letter grade.
+    const settlement = gradeRun(expected.total, 1);
     await page.locator('.end-button').click();
     const summary = page.locator('.summary');
     await expect(summary).toBeVisible();
     await expect(summary).toHaveAttribute('role', 'dialog');
     await expect(page.locator('.summary__title')).toHaveText('Veer, one temperature down.');
     await expect(page.locator('.summary__total-num')).toHaveText(
-      expected.total.toLocaleString('en-US'),
+      formatPoints(settlement.finalTotal),
     );
     await expect(page.locator('.summary__cell').nth(0)).toContainText('1 / 5');
     await expect(page.locator('.summary__cell').nth(2)).toContainText(String(expected.total));
+    await expect(page.locator('.summary__cell').nth(3)).toContainText('—');
+    await expect(page.locator('.summary__equation')).toContainText(
+      `${formatPoints(expected.total)} base ${formatMultiplier(settlement.multiplier)} = ${formatPoints(settlement.finalTotal)}`,
+    );
+    await expect(page.locator('.summary__incomplete')).toContainText('Incomplete run');
     await expect(page.locator('.presence-chip')).toHaveCount(0);
-    if (expected.total > 0) {
+    if (settlement.finalTotal > 0) {
       await expect(page.locator('.best-badge')).toBeVisible();
     } else {
       await expect(page.locator('.best-badge')).toHaveCount(0);
     }
 
-    // Records persist to localStorage.
+    // Settled records persist to localStorage on the v2 scale, with no letter
+    // grade credit for the incomplete run.
     const stats = await page.evaluate(() =>
-      JSON.parse(window.localStorage.getItem('isotherm.stats.v1') ?? 'null'),
+      JSON.parse(window.localStorage.getItem('isotherm.stats.v2') ?? 'null'),
     );
     expect(stats).toEqual({
-      bestScore: expected.total,
-      bestStreak: expected.total >= 700 ? 1 : 0,
+      bestScore: settlement.finalTotal,
+      bestGrade: null,
       bestRound: expected.total,
       runsPlayed: 1,
     });
@@ -257,11 +269,12 @@ test.describe('Isotherm', () => {
     expect(weather.getRequestCount()).toBe(BATCH_COUNT);
     await expect(page.locator('#player-name')).toHaveValue('Veer');
     await expect(page.locator('.presence-pill')).toContainText('3 live players');
-    if (expected.total > 0) {
+    if (settlement.finalTotal > 0) {
       await expect(page.locator('.stat').nth(0)).toContainText(
-        expected.total.toLocaleString('en-US'),
+        formatPoints(settlement.finalTotal),
       );
     }
+    await expect(page.locator('.stat').nth(2)).toContainText('—');
 
     // Reloading uses the fresh cached snapshot without hitting the network.
     await page.reload();
@@ -270,6 +283,28 @@ test.describe('Isotherm', () => {
     await expect(page.locator('#player-name')).toHaveValue('Veer');
     const savedName = await page.evaluate(() => window.localStorage.getItem('isotherm.player.v1'));
     expect(savedName).toBe('Veer');
+    expect(errors).toEqual([]);
+  });
+
+  test('ignores and clears legacy streak-era records from the old scale', async ({ page }) => {
+    const errors = collectPageErrors(page);
+    await page.addInitScript(() => {
+      window.localStorage.setItem(
+        'isotherm.stats.v1',
+        JSON.stringify({ bestScore: 4800, bestStreak: 7, bestRound: 1000, runsPlayed: 9 }),
+      );
+    });
+    await mockPresence(page);
+    await mockOpenMeteo(page);
+
+    await page.goto('/');
+    await waitForWeatherReady(page);
+
+    // Best run and best grade are empty — the old records were not migrated.
+    await expect(page.locator('.stat').nth(0)).toContainText('—');
+    await expect(page.locator('.stat').nth(2)).toContainText('—');
+    const legacy = await page.evaluate(() => window.localStorage.getItem('isotherm.stats.v1'));
+    expect(legacy).toBeNull();
     expect(errors).toEqual([]);
   });
 
@@ -313,6 +348,7 @@ test.describe('Isotherm', () => {
     await expect(page.locator('.summary__title')).toHaveText('Veer, 2 temperatures down.');
     await expect(page.locator('.summary__total-num')).toHaveText('0');
     await expect(page.locator('.summary__cell').nth(0)).toContainText('2 / 5');
+    await expect(page.locator('.summary__incomplete')).toContainText('Incomplete run');
     await expect(page.locator('.best-badge')).toHaveCount(0);
 
     // Play again starts a fresh run at round 1.
@@ -436,6 +472,7 @@ test.describe('Isotherm', () => {
     if (!viewport) throw new Error('Expected a fixed viewport in tests.');
     const cx = Math.round(viewport.width * 0.42);
     const cy = Math.round(viewport.height * 0.32);
+    const baseScores: number[] = [];
 
     for (let round = 1; round <= 5; round += 1) {
       await expect(page.locator('.score-chip__round')).toHaveText(`R${round}/5`);
@@ -450,6 +487,8 @@ test.describe('Isotherm', () => {
       const sheet = page.locator('.result-sheet');
       await expect(sheet).toBeVisible();
       await expect(sheet.locator('.eyebrow')).toContainText(`Round ${round} of 5`);
+      const ariaLabel = await page.locator('.result-total').getAttribute('aria-label');
+      baseScores.push(Number.parseInt(ariaLabel ?? '', 10));
       const nextButton = sheet.locator('.next-button');
       if (round < 5) {
         await expect(nextButton).toContainText('Next round');
@@ -461,19 +500,39 @@ test.describe('Isotherm', () => {
       }
     }
 
+    const baseTotal = baseScores.reduce((sum, score) => sum + score, 0);
+    const settlement = gradeRun(baseTotal, 5);
+    expect(settlement.completed).toBe(true);
+    expect(settlement.tier).not.toBeNull();
+    const tier = settlement.tier!;
+
     const summary = page.locator('.summary');
     await expect(summary).toBeVisible();
     await expect(page.locator('.result-sheet')).toHaveCount(0);
     await expect(page.locator('.summary__title')).toHaveText('Ada, 5 temperatures down.');
     await expect(page.locator('.summary__cell').nth(0)).toContainText('5 / 5');
+    await expect(page.locator('.summary__total-num')).toHaveText(formatPoints(settlement.finalTotal));
+    await expect(page.locator('.summary__equation')).toContainText(
+      `${formatPoints(baseTotal)} base ${formatMultiplier(settlement.multiplier)} (${tier}) = ${formatPoints(settlement.finalTotal)}`,
+    );
+    await expect(page.locator('.summary__incomplete')).toHaveCount(0);
+    await expect(page.locator('.summary__grade')).toContainText(
+      `${tier} ${formatMultiplier(settlement.multiplier)}`,
+    );
+    await expect(page.locator('.summary__cell').nth(3)).toHaveAttribute('data-grade', tier);
+    await expect(page.locator('.summary__best')).toContainText(`best grade ${tier}`);
 
     const stored = await page.evaluate(() => ({
-      stats: JSON.parse(window.localStorage.getItem('isotherm.stats.v1') ?? 'null'),
+      stats: JSON.parse(window.localStorage.getItem('isotherm.stats.v2') ?? 'null'),
       name: window.localStorage.getItem('isotherm.player.v1'),
     }));
     expect(stored.name).toBe('Ada');
-    expect(stored.stats.runsPlayed).toBe(1);
-    expect(stored.stats.bestScore).toBeGreaterThan(0);
+    expect(stored.stats).toEqual({
+      bestScore: settlement.finalTotal,
+      bestGrade: tier,
+      bestRound: Math.max(...baseScores),
+      runsPlayed: 1,
+    });
 
     // Playing again opens a fresh run at round 1.
     await summary.getByRole('button', { name: 'Play again' }).click();

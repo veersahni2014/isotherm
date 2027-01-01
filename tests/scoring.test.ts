@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import type { GeoPoint, WeatherSnapshot } from '../src/game/types';
 import { SCORING, scoreComponents, scoreGuess } from '../src/game/scoring';
 import { pickTarget } from '../src/game/target';
-import { ratingForScore } from '../src/game/rating';
 import {
   GRID_LATS,
   GRID_LONS,
@@ -96,22 +95,6 @@ describe('scoreGuess', () => {
     expect(result.nearestMatch).toBeNull();
     expect(result.total).toBe(0);
     expect(result.temperaturePoints).toBe(0);
-  });
-});
-
-describe('ratingForScore', () => {
-  it('grades the temperature-only scale from Dead centre down to Ice cold', () => {
-    expect(ratingForScore(1000).label).toBe('Dead centre');
-    expect(ratingForScore(960).label).toBe('Scorching');
-    expect(ratingForScore(880).label).toBe('Scorching');
-    expect(ratingForScore(879).label).toBe('Warm');
-    expect(ratingForScore(720).label).toBe('Warm');
-    expect(ratingForScore(719).label).toBe('Lukewarm');
-    expect(ratingForScore(520).label).toBe('Lukewarm');
-    expect(ratingForScore(519).label).toBe('Chilly');
-    expect(ratingForScore(280).label).toBe('Chilly');
-    expect(ratingForScore(279).label).toBe('Ice cold');
-    expect(ratingForScore(0).label).toBe('Ice cold');
   });
 });
 

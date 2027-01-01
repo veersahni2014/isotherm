@@ -1,3 +1,4 @@
+import { formatMultiplier, type GradeTier } from '../game/grade';
 import {
   BrandMark,
   CompassIcon,
@@ -39,7 +40,10 @@ export function PresenceBadge({ count, compact = false }: PresenceBadgeProps) {
 interface TopBarProps {
   round: number;
   totalRounds: number;
-  totalScore: number;
+  /** Base points banked this run (0–5,000); the grade multiplier settles at the end. */
+  baseTotal: number;
+  /** Grade of the running average so far, or null before the first round is scored. */
+  pace: { tier: GradeTier; multiplier: number } | null;
   onlineCount: number | null;
   onEndRun: () => void;
 }
@@ -47,7 +51,8 @@ interface TopBarProps {
 export function TopBar({
   round,
   totalRounds,
-  totalScore,
+  baseTotal,
+  pace,
   onlineCount,
   onEndRun,
 }: TopBarProps) {
@@ -69,8 +74,20 @@ export function TopBar({
             R{round}/{totalRounds}
           </span>
           <span className="score-chip__score">
-            {totalScore.toLocaleString('en-US')} <small>pts</small>
+            {baseTotal.toLocaleString('en-US')} <small>pts</small>
           </span>
+          {pace ? (
+            <span
+              className="score-chip__pace"
+              data-grade={pace.tier}
+              title={`Run pace: grade ${pace.tier}, ${formatMultiplier(pace.multiplier)} if the run ended now`}
+            >
+              {pace.tier}
+              <span className="sr-only"> pace</span>
+              <span className="score-chip__pace-mult">{formatMultiplier(pace.multiplier)}</span>
+              <span className="sr-only"> if the run ended now</span>
+            </span>
+          ) : null}
         </div>
         <button
           type="button"

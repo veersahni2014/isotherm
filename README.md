@@ -35,15 +35,35 @@ new bundle is live.
   that temperature counts; there is no secret source.
 - **Timer** — 45 seconds per round. It pauses while the tab is hidden and stops as soon as you
   lock in. When it reaches zero, your current pin is submitted (or an empty guess scores zero).
-- **Scoring** — up to 1,000 points per round, from temperature alone. The pin's interpolated,
-  rounded reading is compared with the target: `1000 × max(0, 1 − gap ÷ 25)`. An exact match
-  scores 1,000, one degree off scores 960, and the score reaches zero at 25 °C away. Where the
-  pin sits relative to matching ground does not affect the score; the reveal map still marks
-  the closest sampled place reporting the target as feedback.
-- **Streak** — consecutive rounds scoring 700 or more (within 7 °C of the target).
+- **Round scoring** — up to 1,000 base points per round, from temperature alone. The pin's
+  interpolated, rounded reading is compared with the target:
+  `1000 × max(0, 1 − gap ÷ 25)`. An exact match scores 1,000, one degree off scores 960, and
+  the score reaches zero at 25 °C away. Where the pin sits relative to matching ground does
+  not affect the score; the reveal map still marks the closest sampled place reporting the
+  target as feedback.
+- **Grades and the run multiplier** — every round gets a letter grade from its base score.
+  At the end of the run, the average base score picks the run's grade, and that grade's
+  multiplier is applied **once** to the whole run total (it is never applied per round):
+
+  | Grade | Base score | Multiplier |
+  | --- | --- | --- |
+  | S+ | 950–1,000 | ×2.00 |
+  | S | 850–949 | ×1.75 |
+  | A | 750–849 | ×1.50 |
+  | B | 650–749 | ×1.30 |
+  | C | 550–649 | ×1.15 |
+  | D | 450–549 | ×1.00 |
+  | E | 300–449 | ×0.85 |
+  | F | 0–299 | ×0.70 |
+
+  The HUD shows the base points banked and the current pace grade next to it (e.g. `A ×1.5`).
+  The maximum settled run is 10,000 (five perfect rounds × 2).
 - **Five-round runs** — a run lasts 5 rounds. After the fifth result the run summary opens
-  automatically; you can also press **End run** early. Your best run, best round, longest
-  streak and total runs live in `localStorage`.
+  automatically and settles the total: `base total × grade multiplier`. You can press
+  **End run** early: the multiplier still applies to the rounds played (including the sub-1×
+  penalty), but only completed five-round runs earn a letter grade and **best grade** credit.
+  Your best run, best round, best grade and total runs live in `localStorage` (stats v2; the
+  old streak-era v1 records are cleared on first load).
 
 ### Live players
 
@@ -78,7 +98,7 @@ Weather data by Open-Meteo (CC BY 4.0). Map outlines from Natural Earth via `wor
 ## Tests
 
 ```bash
-npm test                             # Vitest unit tests (grid maths, projection/framing, scoring, targets, weather, names, MQTT + presence)
+npm test                             # Vitest unit tests (grid maths, projection/framing, scoring, grades + run settlement, targets, weather, names, MQTT + presence)
 npx playwright install chromium      # once, if Chromium is not already available
 npm run test:e2e                     # Playwright: desktop + Pixel 7, weather + presence mocked
 ```
@@ -86,11 +106,13 @@ npm run test:e2e                     # Playwright: desktop + Pixel 7, weather + 
 The E2E suite mocks the Open-Meteo endpoint with a deterministic synthetic planet and the
 presence broker with an in-memory MQTT server, so tests are hermetic. It covers a full round
 (pin → lock in → heatmap → next round → end run → menu), name entry (required, remembered in
-`localStorage`), the live-player count in both placements and its hidden state when the broker
-fails, the five-round cap and summary, timer auto-submit, the weather error/retry path,
-rate-limit handling, and the stale-cache fallback. The full-round test also checks that the
-pin's reading is taken at the latitude under the tapped pixel and that the reveal camera keeps
-the pin, nearest match and their labels clear of the result sheet.
+`localStorage`), grade chips and the settled run multiplier (including incomplete early-ended
+runs earning no letter grade and legacy v1 records being cleared), the live-player count in
+both placements and its hidden state when the broker fails, the five-round cap and summary,
+timer auto-submit, the weather error/retry path, rate-limit handling, and the stale-cache
+fallback. The full-round test also checks that the pin's reading is taken at the latitude
+under the tapped pixel and that the reveal camera keeps the pin, nearest match and their
+labels clear of the result sheet.
 
 Visual QA screenshots at several viewports (desktop, two phones, short landscape, tablet) can be
 generated with:
@@ -110,7 +132,7 @@ Screenshots go to `qa-shots/` unless `QA_OUT` is set.
 src/
   App.tsx                  game phases, timer, run + stats state
   components/              Landing, HUD, ResultSheet, SummaryModal, MapCanvas, icons
-  game/                    scoring, target selection, storage, player names, run limits, rating labels, types
+  game/                    scoring, grades + run settlement, target selection, storage, player names, run limits, types
   weather/                 grid maths, Open-Meteo batching client
   net/                     tiny MQTT 3.1.1 codec + presence client (live player count)
   hooks/usePresence.ts     React hook wiring presence to visibility/online events

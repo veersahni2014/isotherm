@@ -1,13 +1,11 @@
 import type { Stats } from '../game/types';
-import { formatPoints } from '../game/rating';
+import { formatMultiplier, formatPoints, type RunSettlement } from '../game/grade';
 import { MAX_ROUNDS } from '../game/run';
 import { ArrowRightIcon, TrophyIcon } from './Icons';
 
-export interface SummaryData {
-  totalScore: number;
-  roundsPlayed: number;
+export interface SummaryData extends RunSettlement {
   bestRound: number;
-  bestStreak: number;
+  /** Personal best before this run began, used for the summary badge. */
   startBestScore: number;
 }
 
@@ -28,9 +26,21 @@ export function SummaryModal({
   onPlayAgain,
   onMenu,
 }: SummaryModalProps) {
-  const { totalScore, roundsPlayed, bestRound, bestStreak, startBestScore } = summary;
-  const newBest = roundsPlayed > 0 && totalScore > startBestScore;
-  const average = roundsPlayed > 0 ? Math.round(totalScore / roundsPlayed) : 0;
+  const {
+    baseTotal,
+    finalTotal,
+    roundsPlayed,
+    bestRound,
+    averageBase,
+    tier,
+    multiplier,
+    completed,
+    startBestScore,
+  } = summary;
+  const newBest = roundsPlayed > 0 && finalTotal > startBestScore;
+  // Only completed five-round runs earn a letter grade. Every run still gets
+  // its grade's multiplier applied to the base total (E and F are penalised).
+  const graded = completed && tier !== null;
   const heading =
     roundsPlayed === 0
       ? `Nothing pinned yet, ${playerName}.`
@@ -58,9 +68,26 @@ export function SummaryModal({
           </h2>
 
           <div className="summary__total">
-            <span className="summary__total-num">{formatPoints(totalScore)}</span>
-            <span className="summary__total-label">total points</span>
+            <span className="summary__total-num">{formatPoints(finalTotal)}</span>
+            <span className="summary__total-label">
+              total points <small>/ 10,000</small>
+            </span>
           </div>
+
+          {roundsPlayed > 0 ? (
+            <p className="summary__equation">
+              {formatPoints(baseTotal)} base {formatMultiplier(multiplier)}
+              {graded && tier ? ` (${tier})` : ''} = <strong>{formatPoints(finalTotal)}</strong>
+            </p>
+          ) : null}
+
+          {!graded ? (
+            <p className="summary__incomplete">
+              {roundsPlayed === 0
+                ? 'No rounds played — no letter grade awarded.'
+                : `Incomplete run — finish all ${MAX_ROUNDS} rounds to earn a letter grade.`}
+            </p>
+          ) : null}
 
           <div className="summary__grid">
             <div className="summary__cell">
@@ -71,15 +98,26 @@ export function SummaryModal({
             </div>
             <div className="summary__cell">
               <span>Avg / round</span>
-              <strong>{average}</strong>
+              <strong>{averageBase}</strong>
             </div>
             <div className="summary__cell">
               <span>Best round</span>
               <strong>{bestRound}</strong>
             </div>
-            <div className="summary__cell">
-              <span>Strong streak</span>
-              <strong>{bestStreak}</strong>
+            <div
+              className="summary__cell summary__cell--grade"
+              data-grade={graded && tier ? tier : undefined}
+            >
+              <span>Run grade</span>
+              <strong className="summary__grade">
+                {graded && tier ? (
+                  <>
+                    {tier} <small>{formatMultiplier(multiplier)}</small>
+                  </>
+                ) : (
+                  '—'
+                )}
+              </strong>
             </div>
           </div>
 
@@ -87,7 +125,15 @@ export function SummaryModal({
             <TrophyIcon size={16} />
             <span>
               Personal best: <strong>{formatPoints(stats.bestScore)}</strong> points
-              {stats.bestStreak > 0 ? ` · ${stats.bestStreak}-round streak` : ''}
+              {stats.bestGrade ? (
+                <>
+                  {' '}
+                  · best grade{' '}
+                  <strong className="summary__best-grade" data-grade={stats.bestGrade}>
+                    {stats.bestGrade}
+                  </strong>
+                </>
+              ) : null}
             </span>
           </p>
 

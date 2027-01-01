@@ -1,5 +1,5 @@
 import type { Stats } from '../game/types';
-import { formatPoints } from '../game/rating';
+import { formatPoints } from '../game/grade';
 import { MAX_PLAYER_NAME_LENGTH, normalizePlayerName } from '../game/player';
 import { MAX_ROUNDS } from '../game/run';
 import { SAMPLE_COUNT } from '../weather/grid';
@@ -143,9 +143,12 @@ export function Landing({
               </strong>
             </div>
             <div className="stat">
-              <span className="stat__label">Longest streak</span>
-              <strong className="stat__value">
-                {stats.bestStreak > 0 ? `${stats.bestStreak}×` : '—'}
+              <span className="stat__label">Best grade</span>
+              <strong
+                className="stat__value"
+                data-grade={stats.bestGrade ?? undefined}
+              >
+                {stats.bestGrade ?? '—'}
               </strong>
             </div>
           </section>

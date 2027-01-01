@@ -1,7 +1,7 @@
 import { useEffect, useState, type Ref } from 'react';
 import type { GuessResult } from '../game/types';
 import { formatTemperature } from '../weather/grid';
-import { ratingForScore } from '../game/rating';
+import { gradeForScore } from '../game/grade';
 import { ArrowRightIcon } from './Icons';
 
 function useCountUp(target: number, duration = 900): number {
@@ -48,7 +48,7 @@ export function ResultSheet({
   ref,
 }: ResultSheetProps) {
   const shownScore = useCountUp(result.total);
-  const rating = ratingForScore(result.total);
+  const grade = gradeForScore(result.total);
   const isFinalRound = round >= totalRounds;
   const targetValue = result.target < 0 ? `−${Math.abs(result.target)}` : String(result.target);
   const targetPercent = Math.max(0, Math.min(100, ((result.target + 50) / 100) * 100));
@@ -69,7 +69,11 @@ export function ResultSheet({
       <header className="result-head">
         <div className="result-head__main">
           <span className="eyebrow">
-            Round {round} of {totalRounds} <span aria-hidden="true">·</span> {rating.label}
+            Round {round} of {totalRounds} <span aria-hidden="true">·</span>{' '}
+            <span className="grade-chip" data-grade={grade.tier}>
+              {grade.tier}
+            </span>{' '}
+            {grade.label}
           </span>
           <div
             className="result-total"
@@ -82,7 +86,7 @@ export function ResultSheet({
               / 1000
             </span>
           </div>
-          <p className="result-head__note">{rating.note}</p>
+          <p className="result-head__note">{grade.note}</p>
         </div>
         <div className="result-target" aria-label={`Target ${formatTemperature(result.target)}`}>
           <span>Target</span>
