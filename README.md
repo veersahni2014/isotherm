@@ -21,6 +21,8 @@ npm run preview    # serve the production build on http://localhost:4173
 
 ## How to play
 
+- **Name** — enter a name on the landing screen before starting. It is remembered on this
+  device (max 18 characters) and used to greet you in the run summary.
 - **Goal** — place your pin where you think the target temperature is. Every region reporting
   that temperature counts; there is no secret source.
 - **Timer** — 45 seconds per round. It pauses while the tab is hidden and stops as soon as you
@@ -31,8 +33,17 @@ npm run preview    # serve the production build on http://localhost:4173
   - Proximity (300): haversine distance to the nearest sampled place that reports the target.
     `300 × max(0, 1 − km ÷ 4000)`.
 - **Streak** — consecutive rounds scoring 700 or more.
-- **Endless run** — keep going round after round until you press **End run**. Your best run,
-  best round, longest streak and total runs live in `localStorage`.
+- **Five-round runs** — a run lasts 5 rounds. After the fifth result the run summary opens
+  automatically; you can also press **End run** early. Your best run, best round, longest
+  streak and total runs live in `localStorage`.
+
+### Live players
+
+The landing screen and in-game top bar show how many players are online right now. There is no
+backend: each open tab sends a small heartbeat every 10 seconds over WebSocket to the public
+EMQX MQTT broker (`wss://broker.emqx.io:8084/mqtt`, topic `isotherm/presence/v1/online`), and
+counts distinct peers heard from in the last 32 seconds (plus itself). The badge is hidden if
+the broker cannot be reached, and no personal data is sent — only a random per-tab id.
 
 Map controls: drag to pan, pinch or scroll to zoom, tap to place a pin, drag the pin to
 fine-tune (it floats above your finger on touch screens). Keyboard: `Enter` locks in or moves
@@ -59,14 +70,17 @@ Weather data by Open-Meteo (CC BY 4.0). Map outlines from Natural Earth via `wor
 ## Tests
 
 ```bash
-npm test                             # Vitest unit tests (grid maths, projection/framing, scoring, targets, weather)
+npm test                             # Vitest unit tests (grid maths, projection/framing, scoring, targets, weather, names, MQTT + presence)
 npx playwright install chromium      # once, if Chromium is not already available
-npm run test:e2e                     # Playwright: desktop + Pixel 7, weather mocked
+npm run test:e2e                     # Playwright: desktop + Pixel 7, weather + presence mocked
 ```
 
-The E2E suite mocks the Open-Meteo endpoint with a deterministic synthetic planet and covers a
-full round (pin → lock in → heatmap → next round → end run → menu), timer auto-submit, the
-weather error/retry path, rate-limit handling, and the stale-cache fallback. The full-round test also checks that the
+The E2E suite mocks the Open-Meteo endpoint with a deterministic synthetic planet and the
+presence broker with an in-memory MQTT server, so tests are hermetic. It covers a full round
+(pin → lock in → heatmap → next round → end run → menu), name entry (required, remembered in
+`localStorage`), the live-player count in both placements and its hidden state when the broker
+fails, the five-round cap and summary, timer auto-submit, the weather error/retry path,
+rate-limit handling, and the stale-cache fallback. The full-round test also checks that the
 pin's reading is taken at the latitude under the tapped pixel and that the reveal camera keeps
 the pin, nearest match and their labels clear of the result sheet.
 
@@ -88,11 +102,13 @@ Screenshots go to `qa-shots/` unless `QA_OUT` is set.
 src/
   App.tsx                  game phases, timer, run + stats state
   components/              Landing, HUD, ResultSheet, SummaryModal, MapCanvas, icons
-  game/                    scoring, target selection, storage, rating labels, types
+  game/                    scoring, target selection, storage, player names, run limits, rating labels, types
   weather/                 grid maths, Open-Meteo batching client
+  net/                     tiny MQTT 3.1.1 codec + presence client (live player count)
+  hooks/usePresence.ts     React hook wiring presence to visibility/online events
   map/                     Three.js scene, base map texture, heatmap texture + shaders
   data/places.ts           overlay labels
   styles.css               design tokens and mobile-first layout
 tests/                     Vitest unit tests
-e2e/                       Playwright specs + mocked weather
+e2e/                       Playwright specs + mocked weather and presence broker
 ```

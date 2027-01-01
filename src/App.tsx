@@ -6,10 +6,15 @@ import { isFreshSnapshot, formatSnapshotTime, clampPinLat } from './weather/grid
 import { buildBatches, fetchWeatherSnapshot } from './weather/openMeteo';
 import {
   loadCachedSnapshot,
+  loadPlayerName,
   loadStats,
+  savePlayerName,
   saveSnapshot,
   saveStats,
 } from './game/storage';
+import { normalizePlayerName } from './game/player';
+import { MAX_ROUNDS } from './game/run';
+import { usePresence } from './hooks/usePresence';
 import { MapCanvas, type MapHandle } from './components/MapCanvas';
 import { Landing, type WeatherUiState } from './components/Landing';
 import { ActionBar, ObjectiveCard, TopBar, ZoomControls } from './components/Hud';
@@ -55,6 +60,10 @@ export default function App() {
   const [stats, setStats] = useState<Stats>(() => loadStats());
   const statsRef = useRef(stats);
   statsRef.current = stats;
+
+  const [playerName, setPlayerName] = useState(() => loadPlayerName());
+  const presence = usePresence();
+  const onlineCount = presence.connected ? presence.count : null;
 
   const [mapReady, setMapReady] = useState(false);
   const [mapError, setMapError] = useState<string | null>(null);
@@ -210,10 +219,11 @@ export default function App() {
   // Run control
   // ---------------------------------------------------------------------------
 
-  const beginRun = useCallback((snap: WeatherSnapshot) => {
+  const beginRun = useCallback((snap: WeatherSnapshot, name: string) => {
     const target = pickTarget(snap, []);
     const nextRun: RunState = {
       snapshot: snap,
+      playerName: name,
       round: 1,
       target,
       totalScore: 0,
@@ -239,6 +249,8 @@ export default function App() {
 
   const handleStart = useCallback(async () => {
     if (startingRef.current) return;
+    const name = normalizePlayerName(playerName);
+    if (!name) return;
     startingRef.current = true;
     setIsStarting(true);
     try {
@@ -247,14 +259,16 @@ export default function App() {
         snap = await refreshWeather();
       }
       if (!snap) return;
-      beginRun(snap);
+      if (name !== playerName) setPlayerName(name);
+      savePlayerName(name);
+      beginRun(snap, name);
       // Every fresh run starts from the full-world view, wherever the last one ended.
       mapRef.current?.resetView();
     } finally {
       startingRef.current = false;
       setIsStarting(false);
     }
-  }, [beginRun, refreshWeather]);
+  }, [beginRun, playerName, refreshWeather]);
 
   const handlePick = useCallback((point: GeoPoint) => {
     if (phaseRef.current !== 'guessing') return;
@@ -303,10 +317,30 @@ export default function App() {
     setPhase('revealing');
   }, []);
 
+  const endRun = useCallback(() => {
+    const currentPhase = phaseRef.current;
+    if (currentPhase !== 'guessing' && currentPhase !== 'revealing') return;
+    if (runRef.current) {
+      const previousStats = statsRef.current;
+      const nextStats: Stats = { ...previousStats, runsPlayed: previousStats.runsPlayed + 1 };
+      statsRef.current = nextStats;
+      setStats(nextStats);
+      saveStats(nextStats);
+    }
+    phaseRef.current = 'summary';
+    setPhase('summary');
+  }, []);
+
   const nextRound = useCallback(() => {
     if (phaseRef.current !== 'revealing') return;
     const currentRun = runRef.current;
     if (!currentRun) return;
+
+    // The fifth result ends the run; "See summary" opens the run summary.
+    if (currentRun.round >= MAX_ROUNDS) {
+      endRun();
+      return;
+    }
 
     let target: number;
     try {
@@ -333,21 +367,7 @@ export default function App() {
     setPhase('guessing');
     // Every round starts from the default world view, not the previous reveal framing.
     mapRef.current?.resetView();
-  }, []);
-
-  const endRun = useCallback(() => {
-    const currentPhase = phaseRef.current;
-    if (currentPhase !== 'guessing' && currentPhase !== 'revealing') return;
-    if (runRef.current) {
-      const previousStats = statsRef.current;
-      const nextStats: Stats = { ...previousStats, runsPlayed: previousStats.runsPlayed + 1 };
-      statsRef.current = nextStats;
-      setStats(nextStats);
-      saveStats(nextStats);
-    }
-    phaseRef.current = 'summary';
-    setPhase('summary');
-  }, []);
+  }, [endRun]);
 
   const backToMenu = useCallback(() => {
     if (startingRef.current) return;
@@ -466,7 +486,13 @@ export default function App() {
       {showHud && run ? (
         <>
           <div className="hud">
-            <TopBar round={run.round} totalScore={run.totalScore} onEndRun={endRun} />
+            <TopBar
+              round={run.round}
+              totalRounds={MAX_ROUNDS}
+              totalScore={run.totalScore}
+              onlineCount={onlineCount}
+              onEndRun={endRun}
+            />
             {phase === 'guessing' ? (
               <ObjectiveCard target={run.target} remainingMs={remainingMs} totalMs={ROUND_MS} />
             ) : null}
@@ -490,7 +516,14 @@ export default function App() {
       ) : null}
 
       {showResult && result && run ? (
-        <ResultSheet key={run.round} ref={attachSheet} result={result} round={run.round} onNext={nextRound} />
+        <ResultSheet
+          key={run.round}
+          ref={attachSheet}
+          result={result}
+          round={run.round}
+          totalRounds={MAX_ROUNDS}
+          onNext={nextRound}
+        />
       ) : null}
 
       {phase === 'menu' ? (
@@ -499,8 +532,11 @@ export default function App() {
           mapReady={mapReady}
           mapError={mapError}
           stats={stats}
+          playerName={playerName}
+          onlineCount={onlineCount}
           isStarting={isStarting}
           lastUpdatedLabel={lastUpdatedLabel}
+          onPlayerNameChange={setPlayerName}
           onStart={() => {
             void handleStart();
           }}
@@ -510,6 +546,7 @@ export default function App() {
 
       {phase === 'summary' && run ? (
         <SummaryModal
+          playerName={run.playerName}
           summary={{
             totalScore: run.totalScore,
             roundsPlayed: run.roundsPlayed,

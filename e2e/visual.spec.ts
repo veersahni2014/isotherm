@@ -2,6 +2,7 @@ import { test, type Browser, type Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { mockOpenMeteo } from './weatherMock';
+import { mockPresence } from './presenceMock';
 
 /**
  * Visual QA helper — not part of the normal suite.
@@ -38,9 +39,12 @@ async function openGame(browser: Browser, spec: ViewportSpec): Promise<Page> {
     reducedMotion: 'no-preference',
   });
   const page = await context.newPage();
+  await mockPresence(page, { peers: ['peer-a', 'peer-b'] });
   await mockOpenMeteo(page);
   await page.goto(BASE_URL);
   await page.locator('.landing__start').waitFor({ state: 'visible' });
+  await page.locator('.presence-pill').waitFor({ state: 'visible' });
+  await page.locator('#player-name').fill('Veer');
   await page.waitForFunction(() => {
     const button = document.querySelector<HTMLButtonElement>('.landing__start');
     return !!button && !button.disabled && button.textContent?.includes('Start a run');

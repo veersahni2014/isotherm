@@ -36,6 +36,7 @@ export interface GuessResult {
 
 export interface RunState {
   snapshot: WeatherSnapshot;
+  playerName: string;
   round: number;
   target: number;
   totalScore: number;

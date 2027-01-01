@@ -1,8 +1,10 @@
 import type { Stats, WeatherSnapshot } from './types';
 import { isValidSnapshot } from '../weather/grid';
+import { normalizePlayerName } from './player';
 
 const SNAPSHOT_KEY = 'isotherm.snapshot.v1';
 const STATS_KEY = 'isotherm.stats.v1';
+const PLAYER_KEY = 'isotherm.player.v1';
 
 const EMPTY_STATS: Stats = {
   bestScore: 0,
@@ -72,5 +74,26 @@ export function saveStats(stats: Stats): void {
     store.setItem(STATS_KEY, JSON.stringify(stats));
   } catch {
     // Ignore storage failures.
+  }
+}
+
+export function loadPlayerName(): string {
+  const store = storage();
+  if (!store) return '';
+  try {
+    return normalizePlayerName(store.getItem(PLAYER_KEY) ?? '');
+  } catch {
+    return '';
+  }
+}
+
+export function savePlayerName(name: string): void {
+  const normalized = normalizePlayerName(name);
+  const store = storage();
+  if (!store || !normalized) return;
+  try {
+    store.setItem(PLAYER_KEY, normalized);
+  } catch {
+    // Ignore storage failures; the name still lives in memory for this visit.
   }
 }

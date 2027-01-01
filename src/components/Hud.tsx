@@ -9,13 +9,48 @@ import {
 const TIMER_RADIUS = 19;
 const TIMER_CIRCUMFERENCE = 2 * Math.PI * TIMER_RADIUS;
 
+interface PresenceBadgeProps {
+  count: number;
+  /** Compact form for the in-game top bar; the full label is for screen readers. */
+  compact?: boolean;
+}
+
+export function PresenceBadge({ count, compact = false }: PresenceBadgeProps) {
+  const label = count === 1 ? '1 live player' : `${count} live players`;
+  if (compact) {
+    return (
+      <span className="presence-chip" title={label}>
+        <span className="live-dot" aria-hidden="true" />
+        <span className="presence-chip__text" aria-hidden="true">
+          {count} live
+        </span>
+        <span className="sr-only">{label}</span>
+      </span>
+    );
+  }
+  return (
+    <span className="presence-pill" title={label}>
+      <span className="live-dot" aria-hidden="true" />
+      <span>{label}</span>
+    </span>
+  );
+}
+
 interface TopBarProps {
   round: number;
+  totalRounds: number;
   totalScore: number;
+  onlineCount: number | null;
   onEndRun: () => void;
 }
 
-export function TopBar({ round, totalScore, onEndRun }: TopBarProps) {
+export function TopBar({
+  round,
+  totalRounds,
+  totalScore,
+  onlineCount,
+  onEndRun,
+}: TopBarProps) {
   return (
     <header className="topbar">
       <div className="topbar__brand" aria-label="Isotherm by Veer Sahni">
@@ -26,8 +61,13 @@ export function TopBar({ round, totalScore, onEndRun }: TopBarProps) {
         </span>
       </div>
       <div className="topbar__right">
+        {onlineCount !== null && onlineCount > 0 ? (
+          <PresenceBadge count={onlineCount} compact />
+        ) : null}
         <div className="score-chip" aria-live="polite" aria-atomic="true">
-          <span className="score-chip__round">R{round}</span>
+          <span className="score-chip__round">
+            R{round}/{totalRounds}
+          </span>
           <span className="score-chip__score">
             {totalScore.toLocaleString('en-US')} <small>pts</small>
           </span>

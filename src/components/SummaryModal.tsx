@@ -1,5 +1,6 @@
 import type { Stats } from '../game/types';
 import { formatPoints } from '../game/rating';
+import { MAX_ROUNDS } from '../game/run';
 import { ArrowRightIcon, TrophyIcon } from './Icons';
 
 export interface SummaryData {
@@ -11,6 +12,7 @@ export interface SummaryData {
 }
 
 interface SummaryModalProps {
+  playerName: string;
   summary: SummaryData;
   stats: Stats;
   isStarting: boolean;
@@ -19,6 +21,7 @@ interface SummaryModalProps {
 }
 
 export function SummaryModal({
+  playerName,
   summary,
   stats,
   isStarting,
@@ -30,10 +33,10 @@ export function SummaryModal({
   const average = roundsPlayed > 0 ? Math.round(totalScore / roundsPlayed) : 0;
   const heading =
     roundsPlayed === 0
-      ? 'Nothing pinned — yet.'
+      ? `Nothing pinned yet, ${playerName}.`
       : roundsPlayed === 1
-        ? 'One temperature down.'
-        : `${roundsPlayed} temperatures down.`;
+        ? `${playerName}, one temperature down.`
+        : `${playerName}, ${roundsPlayed} temperatures down.`;
 
   return (
     <div className="summary" role="dialog" aria-modal="true" aria-labelledby="summary-title">
@@ -62,7 +65,9 @@ export function SummaryModal({
           <div className="summary__grid">
             <div className="summary__cell">
               <span>Rounds</span>
-              <strong>{roundsPlayed}</strong>
+              <strong>
+                {roundsPlayed} <small>/ {MAX_ROUNDS}</small>
+              </strong>
             </div>
             <div className="summary__cell">
               <span>Avg / round</span>

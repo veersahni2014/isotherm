@@ -4,6 +4,7 @@ import { scoreGuess } from '../src/game/scoring';
 import { defaultView, screenToLatLon } from '../src/map/view';
 import { clampPinLat } from '../src/weather/grid';
 import { buildMockSnapshot, mockOpenMeteo } from './weatherMock';
+import { mockPresence } from './presenceMock';
 
 const snapshot = buildMockSnapshot();
 const BATCH_COUNT = 5;
@@ -76,11 +77,20 @@ function collectPageErrors(page: Page): string[] {
   return errors;
 }
 
-async function waitForMenuReady(page: Page): Promise<void> {
+async function waitForWeatherReady(page: Page): Promise<void> {
   const start = page.locator('.landing__start');
   await expect(start).toBeVisible();
   await expect(start).toHaveText('Start a run', { timeout: 30_000 });
-  await expect(start).toBeEnabled();
+}
+
+/** Weather and map are ready and a name is entered, so the run can start. */
+async function waitForMenuReady(page: Page): Promise<void> {
+  await waitForWeatherReady(page);
+  const nameInput = page.locator('#player-name');
+  if ((await nameInput.inputValue()).trim() === '') {
+    await nameInput.fill('Veer');
+  }
+  await expect(page.locator('.landing__start')).toBeEnabled();
 }
 
 test.describe('Isotherm', () => {
@@ -93,19 +103,35 @@ test.describe('Isotherm', () => {
     await page.addInitScript(() => {
       Math.random = () => 0.42;
     });
+    await mockPresence(page, { peers: ['peer-a', 'peer-b'] });
     const weather = await mockOpenMeteo(page);
 
     await page.goto('/');
-    await waitForMenuReady(page);
+    await waitForWeatherReady(page);
     expect(weather.getRequestCount()).toBe(BATCH_COUNT);
     await expect(page.getByRole('heading', { name: 'ISOTHERM' })).toBeVisible();
     await expect(page.locator('.landing__live')).toContainText('Live snapshot');
+    await expect(page.locator('.presence-pill')).toContainText('3 live players');
+
+    // A name is required before the run can start.
+    const start = page.locator('.landing__start');
+    const nameInput = page.locator('#player-name');
+    await expect(nameInput).toHaveValue('');
+    await expect(start).toBeDisabled();
+    await expect(page.locator('#player-name-hint')).toContainText('Enter a name to start');
+    await nameInput.fill('   ');
+    await expect(start).toBeDisabled();
+    await nameInput.fill('Veer');
+    await expect(page.locator('#player-name-hint')).toContainText('Playing as Veer');
+    await expect(start).toBeEnabled();
 
     // Start a run.
-    await page.locator('.landing__start').click();
+    await start.click();
     await expect(page.locator('.landing')).toHaveCount(0);
     await expect(page.locator('.objective')).toBeVisible();
-    await expect(page.locator('.score-chip__round')).toHaveText('R1');
+    await expect(page.locator('.score-chip__round')).toHaveText('R1/5');
+    await expect(page.locator('.presence-chip')).toBeVisible();
+    await expect(page.locator('.presence-chip__text')).toHaveText('3 live');
     const target = readTargetText(await page.locator('.objective__num').innerText());
     expect(Number.isInteger(target)).toBe(true);
     expect(target).toBeGreaterThanOrEqual(-50);
@@ -147,6 +173,7 @@ test.describe('Isotherm', () => {
 
     const sheet = page.locator('.result-sheet');
     await expect(sheet).toBeVisible();
+    await expect(sheet.locator('.eyebrow')).toContainText('Round 1 of 5');
     await expect(page.locator('.objective')).toHaveCount(0);
     await expect(page.locator('.result-total')).toHaveAttribute(
       'aria-label',
@@ -184,7 +211,7 @@ test.describe('Isotherm', () => {
     // Next round: fresh target, cleared pin, reset controls.
     await sheet.getByRole('button', { name: 'Next round' }).click();
     await expect(page.locator('.result-sheet')).toHaveCount(0);
-    await expect(page.locator('.score-chip__round')).toHaveText('R2');
+    await expect(page.locator('.score-chip__round')).toHaveText('R2/5');
     await expect(page.locator('.score-chip__score')).toContainText(
       expected.total.toLocaleString('en-US'),
     );
@@ -200,12 +227,13 @@ test.describe('Isotherm', () => {
     const summary = page.locator('.summary');
     await expect(summary).toBeVisible();
     await expect(summary).toHaveAttribute('role', 'dialog');
-    await expect(page.locator('.summary__title')).toHaveText('One temperature down.');
+    await expect(page.locator('.summary__title')).toHaveText('Veer, one temperature down.');
     await expect(page.locator('.summary__total-num')).toHaveText(
       expected.total.toLocaleString('en-US'),
     );
-    await expect(page.locator('.summary__cell').nth(0)).toContainText('1');
+    await expect(page.locator('.summary__cell').nth(0)).toContainText('1 / 5');
     await expect(page.locator('.summary__cell').nth(2)).toContainText(String(expected.total));
+    await expect(page.locator('.presence-chip')).toHaveCount(0);
     if (expected.total > 0) {
       await expect(page.locator('.best-badge')).toBeVisible();
     } else {
@@ -223,10 +251,12 @@ test.describe('Isotherm', () => {
       runsPlayed: 1,
     });
 
-    // Back to the menu: best score is now shown and cached weather is reused.
+    // Back to the menu: best score is shown, name remembered, cached weather reused.
     await summary.getByRole('button', { name: 'Back to menu' }).click();
     await waitForMenuReady(page);
     expect(weather.getRequestCount()).toBe(BATCH_COUNT);
+    await expect(page.locator('#player-name')).toHaveValue('Veer');
+    await expect(page.locator('.presence-pill')).toContainText('3 live players');
     if (expected.total > 0) {
       await expect(page.locator('.stat').nth(0)).toContainText(
         expected.total.toLocaleString('en-US'),
@@ -237,6 +267,9 @@ test.describe('Isotherm', () => {
     await page.reload();
     await waitForMenuReady(page);
     expect(weather.getRequestCount()).toBe(BATCH_COUNT);
+    await expect(page.locator('#player-name')).toHaveValue('Veer');
+    const savedName = await page.evaluate(() => window.localStorage.getItem('isotherm.player.v1'));
+    expect(savedName).toBe('Veer');
     expect(errors).toEqual([]);
   });
 
@@ -249,12 +282,15 @@ test.describe('Isotherm', () => {
       const realNow = performance.now.bind(performance);
       performance.now = () => realNow() * 40;
     });
+    await mockPresence(page);
     await mockOpenMeteo(page);
 
     await page.goto('/');
     await waitForMenuReady(page);
+    await expect(page.locator('.presence-pill')).toContainText('1 live player');
     await page.locator('.landing__start').click();
-    await expect(page.locator('.score-chip__round')).toHaveText('R1');
+    await expect(page.locator('.score-chip__round')).toHaveText('R1/5');
+    await expect(page.locator('.presence-chip__text')).toHaveText('1 live');
 
     // Do nothing: the timer should lock in a zero-point round on its own.
     const sheet = page.locator('.result-sheet');
@@ -268,21 +304,21 @@ test.describe('Isotherm', () => {
     // A second empty round, then end the run.
     await sheet.getByRole('button', { name: 'Next round' }).click();
     await expect(page.locator('.result-sheet')).toHaveCount(0);
-    await expect(page.locator('.score-chip__round')).toHaveText('R2');
+    await expect(page.locator('.score-chip__round')).toHaveText('R2/5');
     await expect(page.locator('.result-sheet')).toBeVisible({ timeout: 10_000 });
     await page.locator('.end-button').click();
 
     const summary = page.locator('.summary');
     await expect(summary).toBeVisible();
-    await expect(page.locator('.summary__title')).toHaveText('2 temperatures down.');
+    await expect(page.locator('.summary__title')).toHaveText('Veer, 2 temperatures down.');
     await expect(page.locator('.summary__total-num')).toHaveText('0');
-    await expect(page.locator('.summary__cell').nth(0)).toContainText('2');
+    await expect(page.locator('.summary__cell').nth(0)).toContainText('2 / 5');
     await expect(page.locator('.best-badge')).toHaveCount(0);
 
     // Play again starts a fresh run at round 1.
     await summary.getByRole('button', { name: 'Play again' }).click();
     await expect(summary).toHaveCount(0);
-    await expect(page.locator('.score-chip__round')).toHaveText('R1');
+    await expect(page.locator('.score-chip__round')).toHaveText('R1/5');
     await expect(page.locator('.objective')).toBeVisible();
     await expect(page.locator('.lock-button')).toBeDisabled();
 
@@ -291,6 +327,7 @@ test.describe('Isotherm', () => {
 
   test('shows a weather error and recovers when the player retries', async ({ page }) => {
     const errors = collectPageErrors(page);
+    await mockPresence(page);
     // The first load exhausts all 5 batches (×3 attempts) and fails.
     await mockOpenMeteo(page, { shouldFail: (attempt) => attempt <= BATCH_COUNT * 3 });
 
@@ -314,24 +351,27 @@ test.describe('Isotherm', () => {
     await page.addInitScript((value) => {
       window.localStorage.setItem('isotherm.snapshot.v1', JSON.stringify(value));
     }, stale);
+    await mockPresence(page);
     await mockOpenMeteo(page, { failStatus: 503 });
 
     await page.goto('/');
     const start = page.locator('.landing__start');
     await expect(page.locator('.weather-note--stale')).toBeVisible({ timeout: 20_000 });
+    await page.locator('#player-name').fill('Veer');
     await expect(start).toBeEnabled();
     await expect(start).toHaveText('Start a run');
 
     // Starting re-attempts the refresh and still begins a run with the cache.
     await start.click();
     await expect(page.locator('.objective')).toBeVisible({ timeout: 20_000 });
-    await expect(page.locator('.score-chip__round')).toHaveText('R1');
+    await expect(page.locator('.score-chip__round')).toHaveText('R1/5');
 
     expect(errors.filter((message) => !message.includes('503'))).toEqual([]);
   });
 
   test('reports a rate-limited forecast without retrying every batch', async ({ page }) => {
     const errors = collectPageErrors(page);
+    await mockPresence(page);
     const weather = await mockOpenMeteo(page, { failStatus: 429 });
 
     await page.goto('/');
@@ -356,6 +396,7 @@ test.describe('Isotherm', () => {
     await page.addInitScript((value) => {
       window.localStorage.setItem('isotherm.snapshot.v1', JSON.stringify(value));
     }, stale);
+    await mockPresence(page);
     await mockOpenMeteo(page, { failStatus: 429 });
 
     await page.goto('/');
@@ -363,6 +404,7 @@ test.describe('Isotherm', () => {
     const start = page.locator('.landing__start');
     await expect(note).toBeVisible({ timeout: 20_000 });
     await expect(note).toContainText('rate limit reached');
+    await page.locator('#player-name').fill('Veer');
     await expect(start).toBeEnabled();
     await expect(start).toHaveText('Start a run');
 
@@ -370,5 +412,93 @@ test.describe('Isotherm', () => {
     await expect(page.locator('.objective')).toBeVisible({ timeout: 20_000 });
 
     expect(errors.filter((message) => !message.includes('429'))).toEqual([]);
+  });
+
+  test('caps a run at five rounds and opens the summary after the fifth result', async ({
+    page,
+  }, testInfo) => {
+    const errors = collectPageErrors(page);
+    const isMobile = testInfo.project.name === 'mobile';
+    await page.addInitScript(() => {
+      Math.random = () => 0.42;
+    });
+    await mockPresence(page, { peers: ['peer-a'] });
+    await mockOpenMeteo(page);
+
+    await page.goto('/');
+    await waitForWeatherReady(page);
+    await page.locator('#player-name').fill('Ada');
+    await page.locator('.landing__start').click();
+    await expect(page.locator('.score-chip__round')).toHaveText('R1/5');
+    await expect(page.locator('.presence-chip__text')).toHaveText('2 live');
+
+    const viewport = page.viewportSize();
+    if (!viewport) throw new Error('Expected a fixed viewport in tests.');
+    const cx = Math.round(viewport.width * 0.42);
+    const cy = Math.round(viewport.height * 0.32);
+
+    for (let round = 1; round <= 5; round += 1) {
+      await expect(page.locator('.score-chip__round')).toHaveText(`R${round}/5`);
+      if (isMobile) {
+        await page.touchscreen.tap(cx, cy);
+      } else {
+        await page.mouse.click(cx, cy);
+      }
+      await expect(page.locator('.map-pin')).toHaveClass(/is-visible/);
+      await page.locator('.lock-button').click();
+
+      const sheet = page.locator('.result-sheet');
+      await expect(sheet).toBeVisible();
+      await expect(sheet.locator('.eyebrow')).toContainText(`Round ${round} of 5`);
+      const nextButton = sheet.locator('.next-button');
+      if (round < 5) {
+        await expect(nextButton).toContainText('Next round');
+        await nextButton.click();
+        await expect(sheet).toHaveCount(0);
+      } else {
+        await expect(nextButton).toContainText('See summary');
+        await nextButton.click();
+      }
+    }
+
+    const summary = page.locator('.summary');
+    await expect(summary).toBeVisible();
+    await expect(page.locator('.result-sheet')).toHaveCount(0);
+    await expect(page.locator('.summary__title')).toHaveText('Ada, 5 temperatures down.');
+    await expect(page.locator('.summary__cell').nth(0)).toContainText('5 / 5');
+
+    const stored = await page.evaluate(() => ({
+      stats: JSON.parse(window.localStorage.getItem('isotherm.stats.v1') ?? 'null'),
+      name: window.localStorage.getItem('isotherm.player.v1'),
+    }));
+    expect(stored.name).toBe('Ada');
+    expect(stored.stats.runsPlayed).toBe(1);
+    expect(stored.stats.bestScore).toBeGreaterThan(0);
+
+    // Playing again opens a fresh run at round 1.
+    await summary.getByRole('button', { name: 'Play again' }).click();
+    await expect(summary).toHaveCount(0);
+    await expect(page.locator('.score-chip__round')).toHaveText('R1/5');
+    await expect(page.locator('.objective')).toBeVisible();
+
+    expect(errors).toEqual([]);
+  });
+
+  test('hides the live-player count when the presence broker is unavailable', async ({ page }) => {
+    const errors = collectPageErrors(page);
+    await mockPresence(page, { fail: true });
+    await mockOpenMeteo(page);
+
+    await page.goto('/');
+    await waitForWeatherReady(page);
+    await expect(page.locator('.presence-pill')).toHaveCount(0);
+
+    await page.locator('#player-name').fill('Veer');
+    await page.locator('.landing__start').click();
+    await expect(page.locator('.objective')).toBeVisible();
+    await expect(page.locator('.score-chip__round')).toHaveText('R1/5');
+    await expect(page.locator('.presence-chip')).toHaveCount(0);
+
+    expect(errors).toEqual([]);
   });
 });

@@ -1,5 +1,7 @@
 import type { Stats } from '../game/types';
 import { formatPoints } from '../game/rating';
+import { MAX_PLAYER_NAME_LENGTH, normalizePlayerName } from '../game/player';
+import { MAX_ROUNDS } from '../game/run';
 import { SAMPLE_COUNT } from '../weather/grid';
 import {
   ArrowRightIcon,
@@ -8,6 +10,7 @@ import {
   PinIcon,
   TimerIcon,
 } from './Icons';
+import { PresenceBadge } from './Hud';
 
 export type WeatherStatus = 'loading' | 'refreshing' | 'ready' | 'error';
 
@@ -25,8 +28,11 @@ interface LandingProps {
   mapReady: boolean;
   mapError: string | null;
   stats: Stats;
+  playerName: string;
+  onlineCount: number | null;
   isStarting: boolean;
   lastUpdatedLabel: string | null;
+  onPlayerNameChange: (value: string) => void;
   onStart: () => void;
   onRetry: () => void;
 }
@@ -57,8 +63,11 @@ export function Landing({
   mapReady,
   mapError,
   stats,
+  playerName,
+  onlineCount,
   isStarting,
   lastUpdatedLabel,
+  onPlayerNameChange,
   onStart,
   onRetry,
 }: LandingProps) {
@@ -67,8 +76,10 @@ export function Landing({
     weather.status === 'loading' ||
     weather.status === 'refreshing' ||
     !mapReady;
+  const cleanName = normalizePlayerName(playerName);
+  const nameReady = cleanName.length > 0;
   const canStart =
-    weather.status === 'ready' && mapReady && !mapError && !isBusy;
+    weather.status === 'ready' && mapReady && !mapError && !isBusy && nameReady;
   const progressPercent = Math.round(Math.max(0, Math.min(1, weather.progress)) * 100);
 
   let ctaLabel = 'Start a run';
@@ -85,9 +96,12 @@ export function Landing({
       <div className="landing__scroll">
         <div className="landing__content">
           <header className="hero">
-            <div className="hero__brand">
-              <BrandMark size={58} className="hero__mark" />
-              <span className="eyebrow">A live world-weather game</span>
+            <div className="hero__badges">
+              <div className="hero__brand">
+                <BrandMark size={58} className="hero__mark" />
+                <span className="eyebrow">A live world-weather game</span>
+              </div>
+              {onlineCount !== null ? <PresenceBadge count={onlineCount} /> : null}
             </div>
             <h1 className="hero__title" id="landing-title">
               ISOTHERM
@@ -136,11 +150,45 @@ export function Landing({
             </div>
           </section>
 
-          <div className="landing__cta">
+          <form
+            className="landing__cta"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (canStart) onStart();
+            }}
+          >
+            <div className="name-entry">
+              <div className="name-field">
+                <label className="name-field__label" htmlFor="player-name">
+                  Your name
+                </label>
+                <input
+                  id="player-name"
+                  className="name-field__input"
+                  type="text"
+                  name="playerName"
+                  value={playerName}
+                  onChange={(event) => onPlayerNameChange(event.target.value)}
+                  placeholder="Enter your name"
+                  maxLength={MAX_PLAYER_NAME_LENGTH}
+                  autoComplete="nickname"
+                  autoCapitalize="words"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  enterKeyHint="go"
+                  aria-describedby="player-name-hint"
+                />
+              </div>
+              <p className="name-field__hint" id="player-name-hint">
+                {nameReady
+                  ? `Playing as ${cleanName} · ${MAX_ROUNDS} rounds per run`
+                  : `Enter a name to start · ${MAX_ROUNDS} rounds per run`}
+              </p>
+            </div>
+
             <button
-              type="button"
+              type="submit"
               className="btn btn-primary btn-xl landing__start"
-              onClick={onStart}
               disabled={!canStart}
             >
               <span>{ctaLabel}</span>
@@ -193,7 +241,7 @@ export function Landing({
                 every 30 minutes
               </p>
             ) : null}
-          </div>
+          </form>
 
           <footer className="landing__footer">
             <span>ISOTHERM by Veer Sahni</span>
@@ -207,7 +255,7 @@ export function Landing({
             <span aria-hidden="true">·</span>
             <span>Map data Natural Earth</span>
             <span aria-hidden="true">·</span>
-            <span>Endless rounds</span>
+            <span>{MAX_ROUNDS} rounds per run</span>
           </footer>
         </div>
       </div>

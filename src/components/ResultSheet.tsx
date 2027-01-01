@@ -34,14 +34,22 @@ function useCountUp(target: number, duration = 900): number {
 interface ResultSheetProps {
   result: GuessResult;
   round: number;
+  totalRounds: number;
   onNext: () => void;
   /** Lets the app measure the sheet so the map camera can frame the reveal around it. */
   ref?: Ref<HTMLElement>;
 }
 
-export function ResultSheet({ result, round, onNext, ref }: ResultSheetProps) {
+export function ResultSheet({
+  result,
+  round,
+  totalRounds,
+  onNext,
+  ref,
+}: ResultSheetProps) {
   const shownScore = useCountUp(result.total);
   const rating = ratingForScore(result.total);
+  const isFinalRound = round >= totalRounds;
   const targetValue = result.target < 0 ? `−${Math.abs(result.target)}` : String(result.target);
   const targetPercent = Math.max(0, Math.min(100, ((result.target + 50) / 100) * 100));
   const tempPercent = (result.temperaturePoints / 700) * 100;
@@ -71,7 +79,7 @@ export function ResultSheet({ result, round, onNext, ref }: ResultSheetProps) {
       <header className="result-head">
         <div className="result-head__main">
           <span className="eyebrow">
-            Round {round} <span aria-hidden="true">·</span> {rating.label}
+            Round {round} of {totalRounds} <span aria-hidden="true">·</span> {rating.label}
           </span>
           <div
             className="result-total"
@@ -147,7 +155,7 @@ export function ResultSheet({ result, round, onNext, ref }: ResultSheetProps) {
 
       <div className="result-actions">
         <button type="button" className="btn btn-primary next-button" onClick={onNext}>
-          <span>Next round</span>
+          <span>{isFinalRound ? 'See summary' : 'Next round'}</span>
           <ArrowRightIcon size={19} />
         </button>
       </div>
