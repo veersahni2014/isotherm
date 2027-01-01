@@ -29,7 +29,6 @@ export interface GuessResult {
   nearestMatch: MatchCell | null;
   distanceKm: number;
   temperaturePoints: number;
-  distancePoints: number;
   total: number;
   noPin: boolean;
 }

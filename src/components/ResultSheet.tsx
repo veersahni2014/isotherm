@@ -1,6 +1,6 @@
 import { useEffect, useState, type Ref } from 'react';
 import type { GuessResult } from '../game/types';
-import { formatTemperature, formatKm } from '../weather/grid';
+import { formatTemperature } from '../weather/grid';
 import { ratingForScore } from '../game/rating';
 import { ArrowRightIcon } from './Icons';
 
@@ -52,25 +52,15 @@ export function ResultSheet({
   const isFinalRound = round >= totalRounds;
   const targetValue = result.target < 0 ? `−${Math.abs(result.target)}` : String(result.target);
   const targetPercent = Math.max(0, Math.min(100, ((result.target + 50) / 100) * 100));
-  const tempPercent = (result.temperaturePoints / 700) * 100;
-  const distancePercent = (result.distancePoints / 300) * 100;
+  const tempPercent = (result.temperaturePoints / 1000) * 100;
 
   let tempNote: string;
   if (result.noPin || result.pinReading === null || result.temperatureGap === null) {
     tempNote = 'No pin was placed before the timer ran out.';
   } else if (result.temperatureGap === 0) {
-    tempNote = `Your pin read ${formatTemperature(result.pinReading)} — an exact match.`;
+    tempNote = `Your pin read ${formatTemperature(result.pinReading)} — an exact match for the target.`;
   } else {
     tempNote = `Your pin read ${formatTemperature(result.pinReading)} — ${result.temperatureGap}°C away from the target.`;
-  }
-
-  let distanceNote: string;
-  if (result.noPin || !result.nearestMatch) {
-    distanceNote = 'Place a pin to measure the distance to matching ground.';
-  } else if (result.distanceKm < 1) {
-    distanceNote = `You pinned right on a sampled place reporting ${formatTemperature(result.target)}.`;
-  } else {
-    distanceNote = `${formatKm(result.distanceKm)} from the nearest sampled place reporting ${formatTemperature(result.target)}.`;
   }
 
   return (
@@ -109,7 +99,7 @@ export function ResultSheet({
             <span className="breakdown__label">Temperature accuracy</span>
             <strong className="breakdown__points">
               {result.temperaturePoints}
-              <small> / 700</small>
+              <small> / 1000</small>
             </strong>
           </div>
           <div className="meter" aria-hidden="true">
@@ -119,23 +109,6 @@ export function ResultSheet({
             />
           </div>
           <p className="breakdown__note">{tempNote}</p>
-        </div>
-
-        <div className="breakdown__row">
-          <div className="breakdown__head">
-            <span className="breakdown__label">Proximity to matching ground</span>
-            <strong className="breakdown__points">
-              {result.distancePoints}
-              <small> / 300</small>
-            </strong>
-          </div>
-          <div className="meter" aria-hidden="true">
-            <span
-              className="meter__fill meter__fill--dist"
-              style={{ width: `${distancePercent}%` }}
-            />
-          </div>
-          <p className="breakdown__note">{distanceNote}</p>
         </div>
       </div>
 

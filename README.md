@@ -19,6 +19,14 @@ npm run build      # type-check + production bundle in dist/
 npm run preview    # serve the production build on http://localhost:4173
 ```
 
+## Deploy
+
+The GitHub repo is connected to **Cloudflare Workers Builds** (service `isotherm`): every push
+to `main` builds and deploys automatically to <https://isotherm.veersahni2014.workers.dev>, and
+the commit gets a "Workers Builds: isotherm" check. There is no manual deploy step and no
+separate CI workflow to maintain. After pushing a change, confirm that check went green and the
+new bundle is live.
+
 ## How to play
 
 - **Name** — enter a name on the landing screen before starting. It is remembered on this
@@ -27,12 +35,12 @@ npm run preview    # serve the production build on http://localhost:4173
   that temperature counts; there is no secret source.
 - **Timer** — 45 seconds per round. It pauses while the tab is hidden and stops as soon as you
   lock in. When it reaches zero, your current pin is submitted (or an empty guess scores zero).
-- **Scoring** — up to 1,000 points per round:
-  - Temperature accuracy (700): the pin's interpolated, rounded reading is compared with the
-    target. `700 × max(0, 1 − gap ÷ 25)`.
-  - Proximity (300): haversine distance to the nearest sampled place that reports the target.
-    `300 × max(0, 1 − km ÷ 4000)`.
-- **Streak** — consecutive rounds scoring 700 or more.
+- **Scoring** — up to 1,000 points per round, from temperature alone. The pin's interpolated,
+  rounded reading is compared with the target: `1000 × max(0, 1 − gap ÷ 25)`. An exact match
+  scores 1,000, one degree off scores 960, and the score reaches zero at 25 °C away. Where the
+  pin sits relative to matching ground does not affect the score; the reveal map still marks
+  the closest sampled place reporting the target as feedback.
+- **Streak** — consecutive rounds scoring 700 or more (within 7 °C of the target).
 - **Five-round runs** — a run lasts 5 rounds. After the fifth result the run summary opens
   automatically; you can also press **End run** early. Your best run, best round, longest
   streak and total runs live in `localStorage`.

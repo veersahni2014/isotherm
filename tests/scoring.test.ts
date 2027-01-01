@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { GeoPoint, WeatherSnapshot } from '../src/game/types';
 import { SCORING, scoreComponents, scoreGuess } from '../src/game/scoring';
 import { pickTarget } from '../src/game/target';
+import { ratingForScore } from '../src/game/rating';
 import {
   GRID_LATS,
   GRID_LONS,
@@ -21,34 +22,33 @@ function makeSnapshot(tempAt: (point: GeoPoint) => number | null): WeatherSnapsh
 }
 
 describe('score curve', () => {
-  it('awards a perfect 1,000 for an exact reading at a matching cell', () => {
-    expect(scoreComponents(0, 0)).toEqual({
-      temperaturePoints: 700,
-      distancePoints: 300,
+  it('awards a perfect 1,000 for an exact reading', () => {
+    expect(scoreComponents(0)).toEqual({
+      temperaturePoints: 1000,
       total: 1000,
     });
   });
 
-  it('follows the balanced temperature curve', () => {
-    expect(scoreComponents(0, 0).total).toBe(1000);
-    expect(scoreComponents(2, 0).total).toBe(944);
-    expect(scoreComponents(10, 0).total).toBe(720);
-    expect(scoreComponents(25, 0).total).toBe(300);
-    expect(scoreComponents(40, 0).temperaturePoints).toBe(0);
-    expect(scoreComponents(0, 4000).total).toBe(700);
-    expect(scoreComponents(0, 9000).distancePoints).toBe(0);
+  it('follows the temperature-only curve', () => {
+    expect(scoreComponents(0).total).toBe(1000);
+    expect(scoreComponents(1).total).toBe(960);
+    expect(scoreComponents(2).total).toBe(920);
+    expect(scoreComponents(7).total).toBe(720);
+    expect(scoreComponents(10).total).toBe(600);
+    expect(scoreComponents(12).total).toBe(520);
+    expect(scoreComponents(18).total).toBe(280);
+    expect(scoreComponents(24).total).toBe(40);
+    expect(scoreComponents(25).total).toBe(0);
+    expect(scoreComponents(40).total).toBe(0);
   });
 
-  it('keeps components whole and within their caps', () => {
+  it('keeps the score whole and within its cap', () => {
     for (const gap of [0, 1, 3.4, 12.5, 24.9, 25, 80]) {
-      for (const km of [0, 0.2, 393.2, 1999.9, 4000, 12000]) {
-        const parts = scoreComponents(gap, km);
-        expect(parts.temperaturePoints).toBeGreaterThanOrEqual(0);
-        expect(parts.temperaturePoints).toBeLessThanOrEqual(SCORING.temperatureMax);
-        expect(parts.distancePoints).toBeGreaterThanOrEqual(0);
-        expect(parts.distancePoints).toBeLessThanOrEqual(SCORING.distanceMax);
-        expect(parts.total).toBe(parts.temperaturePoints + parts.distancePoints);
-      }
+      const parts = scoreComponents(gap);
+      expect(Number.isInteger(parts.temperaturePoints)).toBe(true);
+      expect(parts.temperaturePoints).toBeGreaterThanOrEqual(0);
+      expect(parts.temperaturePoints).toBeLessThanOrEqual(SCORING.temperatureMax);
+      expect(parts.total).toBe(parts.temperaturePoints);
     }
   });
 });
@@ -64,12 +64,14 @@ describe('scoreGuess', () => {
     expect(result.temperatureGap).toBe(0);
     expect(result.distanceKm).toBeCloseTo(0, 6);
     expect(result.total).toBe(1000);
+    expect(result.temperaturePoints).toBe(1000);
     expect(result.nearestMatch?.index).toBe(latIndex * LON_COUNT + lonIndex);
   });
 
-  it('combines the pin reading gap and the distance to the nearest matching cell', () => {
+  it('scores the pin reading gap alone, however far away matching ground is', () => {
     // One hot cell (22°C) surrounded by 20°C. Target 20 at the hot cell:
-    // gap 2 °C and the nearest matching cell is one grid step (12°) away.
+    // gap 2 °C gives 920 points even though the nearest matching cell is a
+    // whole grid step (12°) away. Distance is revealed but never scored.
     const hotLat = GRID_LATS[8]; // 12°, near the equator
     const hotLon = GRID_LONS[16]; // 18°
     const snapshot = makeSnapshot(({ lat, lon }) =>
@@ -77,14 +79,13 @@ describe('scoreGuess', () => {
     );
     const guess = { lat: hotLat, lon: hotLon };
     const expectedDistance = haversineKm(guess, { lat: hotLat, lon: hotLon + GRID_STEP });
-    const expected = scoreComponents(2, expectedDistance);
     const result = scoreGuess(snapshot, 20, guess);
     expect(result.pinReading).toBe(22);
     expect(result.temperatureGap).toBe(2);
+    expect(result.total).toBe(920);
+    expect(result.temperaturePoints).toBe(920);
     expect(result.distanceKm).toBeCloseTo(expectedDistance, 6);
-    expect(result.temperaturePoints).toBe(expected.temperaturePoints);
-    expect(result.distancePoints).toBe(expected.distancePoints);
-    expect(result.total).toBe(expected.total);
+    expect(result.nearestMatch?.index).not.toBe(8 * LON_COUNT + 16);
   });
 
   it('returns a zero no-pin result when no guess was placed', () => {
@@ -95,7 +96,22 @@ describe('scoreGuess', () => {
     expect(result.nearestMatch).toBeNull();
     expect(result.total).toBe(0);
     expect(result.temperaturePoints).toBe(0);
-    expect(result.distancePoints).toBe(0);
+  });
+});
+
+describe('ratingForScore', () => {
+  it('grades the temperature-only scale from Dead centre down to Ice cold', () => {
+    expect(ratingForScore(1000).label).toBe('Dead centre');
+    expect(ratingForScore(960).label).toBe('Scorching');
+    expect(ratingForScore(880).label).toBe('Scorching');
+    expect(ratingForScore(879).label).toBe('Warm');
+    expect(ratingForScore(720).label).toBe('Warm');
+    expect(ratingForScore(719).label).toBe('Lukewarm');
+    expect(ratingForScore(520).label).toBe('Lukewarm');
+    expect(ratingForScore(519).label).toBe('Chilly');
+    expect(ratingForScore(280).label).toBe('Chilly');
+    expect(ratingForScore(279).label).toBe('Ice cold');
+    expect(ratingForScore(0).label).toBe('Ice cold');
   });
 });
 

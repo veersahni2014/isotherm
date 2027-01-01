@@ -53,7 +53,7 @@ const STEPS = [
   {
     number: '03',
     title: 'Watch the heatmap',
-    copy: 'Closer temperature and nearer matching ground mean more points.',
+    copy: 'Every degree counts — the closer your pin’s reading is to the target, the more points.',
     Icon: HeatmapIcon,
   },
 ];

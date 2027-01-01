@@ -1253,10 +1253,6 @@ a {
   background: linear-gradient(90deg, #5fd4ff, #7ce7c3 55%, #ffd166);
 }
 
-.meter__fill--dist {
-  background: linear-gradient(90deg, #ffb35a, #ff6b57);
-}
-
 .breakdown__note {
   margin: 6px 0 0;
   color: var(--muted);
@@ -2687,14 +2683,15 @@ a {
   }
 
   /* Short landscape: dock the result as a right-hand panel so the map,
-     pin and nearest match stay visible on the left. */
+     pin and nearest match stay visible on the left. The panel hugs its
+     content instead of stretching to the screen bottom. */
   .result-sheet {
     top: calc(var(--safe-top) + 56px);
     right: calc(var(--safe-right) + 10px);
-    bottom: calc(var(--safe-bottom) + 10px);
+    bottom: auto;
     left: auto;
     width: min(372px, 47vw);
-    max-height: none;
+    max-height: calc(100dvh - var(--safe-top) - var(--safe-bottom) - 66px);
     padding: 12px 16px 12px;
     border: 1px solid rgba(154, 194, 224, 0.2);
     border-radius: 20px;

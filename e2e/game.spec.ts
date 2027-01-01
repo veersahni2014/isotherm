@@ -180,13 +180,13 @@ test.describe('Isotherm', () => {
       `${expected.total} out of 1000 points`,
     );
     await expect(page.locator('.result-total__num')).toHaveText(String(expected.total));
-    await expect(page.locator('.breakdown__row').nth(0)).toContainText(`/ 700`);
-    await expect(page.locator('.breakdown__row').nth(0)).toContainText(
+    await expect(page.locator('.breakdown__row')).toHaveCount(1);
+    await expect(page.locator('.breakdown__row')).toContainText('/ 1000');
+    await expect(page.locator('.breakdown__row')).toContainText(
       String(expected.temperaturePoints),
     );
-    await expect(page.locator('.breakdown__row').nth(1)).toContainText(
-      String(expected.distancePoints),
-    );
+    await expect(sheet).not.toContainText('Proximity');
+    await expect(sheet).not.toContainText('matching ground');
     await expect(page.locator('.map-pin')).toHaveClass(/is-revealed/);
     await expect(page.locator('.map-match')).toHaveClass(/is-visible/);
     await expect(page.locator('.map-connector')).toHaveClass(/is-visible/);

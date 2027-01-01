@@ -7,39 +7,33 @@ import {
 } from '../weather/grid';
 
 export const SCORING = {
-  temperatureMax: 700,
-  distanceMax: 300,
+  temperatureMax: 1000,
   /** Temperature accuracy reaches zero at this gap (in whole °C). */
   temperatureZeroGap: 25,
-  /** Distance points reach zero at this many kilometres. */
-  distanceZeroKm: 4000,
   /** A round at or above this score extends the strong-round streak. */
   strongRoundScore: 700,
 } as const;
 
 export interface ScoreComponents {
   temperaturePoints: number;
-  distancePoints: number;
   total: number;
 }
 
 /** The scoring curve on its own, separated so it is easy to tune and test. */
-export function scoreComponents(temperatureGap: number, distanceKm: number): ScoreComponents {
+export function scoreComponents(temperatureGap: number): ScoreComponents {
   const temperatureFactor = clamp(1 - temperatureGap / SCORING.temperatureZeroGap, 0, 1);
-  const distanceFactor = clamp(1 - distanceKm / SCORING.distanceZeroKm, 0, 1);
   const temperaturePoints = Math.round(SCORING.temperatureMax * temperatureFactor);
-  const distancePoints = Math.round(SCORING.distanceMax * distanceFactor);
   return {
     temperaturePoints,
-    distancePoints,
-    total: temperaturePoints + distancePoints,
+    total: temperaturePoints,
   };
 }
 
 /**
- * Score a guess out of 1,000:
- *   up to 700 for matching the target temperature at the pin, and
- *   up to 300 for being close to the nearest sampled place reporting the target.
+ * Score a guess out of 1,000 from temperature alone:
+ *   up to 1,000 for how closely the pin's interpolated, rounded reading
+ *   matches the target. The nearest matching place is still returned for the
+ *   reveal map, but how far away it is never changes the score.
  * Passing `guess = null` produces a zero-point no-pin result.
  */
 export function scoreGuess(
@@ -57,7 +51,6 @@ export function scoreGuess(
       nearestMatch: null,
       distanceKm: 0,
       temperaturePoints: 0,
-      distancePoints: 0,
       total: 0,
       noPin: true,
     };
@@ -68,7 +61,7 @@ export function scoreGuess(
   const temperatureGap = pinReading === null ? null : Math.abs(pinReading - target);
   const nearestMatch = nearestMatchingCell(snapshot, target, guess);
 
-  if (temperatureGap === null || !nearestMatch) {
+  if (temperatureGap === null) {
     // This should only be reachable with a corrupt snapshot; degrade safely.
     return {
       target,
@@ -79,13 +72,12 @@ export function scoreGuess(
       nearestMatch,
       distanceKm: nearestMatch?.distanceKm ?? 0,
       temperaturePoints: 0,
-      distancePoints: 0,
       total: 0,
       noPin: false,
     };
   }
 
-  const components = scoreComponents(temperatureGap, nearestMatch.distanceKm);
+  const components = scoreComponents(temperatureGap);
 
   return {
     target,
@@ -94,7 +86,7 @@ export function scoreGuess(
     pinReading,
     temperatureGap,
     nearestMatch,
-    distanceKm: nearestMatch.distanceKm,
+    distanceKm: nearestMatch?.distanceKm ?? 0,
     ...components,
     noPin: false,
   };
