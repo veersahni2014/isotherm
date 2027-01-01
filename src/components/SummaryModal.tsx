@@ -108,7 +108,7 @@ export function SummaryModal({
           </div>
 
           <p className="summary__foot">
-            Weather data by{' '}
+            ISOTHERM by Veer Sahni · Weather data by{' '}
             <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">
               Open-Meteo
             </a>{' '}

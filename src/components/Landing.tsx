@@ -92,6 +92,7 @@ export function Landing({
             <h1 className="hero__title" id="landing-title">
               ISOTHERM
             </h1>
+            <p className="hero__byline">BY VEER SAHNI</p>
             <p className="hero__tagline">
               The world is full of temperatures.
               <br />
@@ -195,6 +196,8 @@ export function Landing({
           </div>
 
           <footer className="landing__footer">
+            <span>ISOTHERM by Veer Sahni</span>
+            <span aria-hidden="true">·</span>
             <span>
               Weather data by{' '}
               <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">

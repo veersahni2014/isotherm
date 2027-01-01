@@ -1,5 +1,7 @@
 # Isotherm
 
+**By Veer Sahni**
+
 A mobile-first, live-weather world-map guessing game. You get a real temperature drawn from
 live readings around the globe, you have 45 seconds to pin a place on a flat world map, then a
 shader heatmap reveals where that temperature actually is.

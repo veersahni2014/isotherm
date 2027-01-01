@@ -18,9 +18,12 @@ interface TopBarProps {
 export function TopBar({ round, totalScore, onEndRun }: TopBarProps) {
   return (
     <header className="topbar">
-      <div className="topbar__brand" aria-label="Isotherm">
+      <div className="topbar__brand" aria-label="Isotherm by Veer Sahni">
         <BrandMark size={30} />
-        <span className="topbar__name">ISOTHERM</span>
+        <span className="topbar__brand-text">
+          <span className="topbar__name">ISOTHERM</span>
+          <span className="topbar__byline">BY VEER SAHNI</span>
+        </span>
       </div>
       <div className="topbar__right">
         <div className="score-chip" aria-live="polite" aria-atomic="true">
