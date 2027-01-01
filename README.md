@@ -1,0 +1,96 @@
+# Isotherm
+
+A mobile-first, live-weather world-map guessing game. You get a real temperature drawn from
+live readings around the globe, you have 45 seconds to pin a place on a flat world map, then a
+shader heatmap reveals where that temperature actually is.
+
+Built with React, TypeScript, Vite and Three.js. No backend, no accounts, no API key.
+
+## Run it
+
+Requires Node 20+ (developed on Node 24).
+
+```bash
+npm install
+npm run dev        # http://localhost:5173
+npm run build      # type-check + production bundle in dist/
+npm run preview    # serve the production build on http://localhost:4173
+```
+
+## How to play
+
+- **Goal** — place your pin where you think the target temperature is. Every region reporting
+  that temperature counts; there is no secret source.
+- **Timer** — 45 seconds per round. It pauses while the tab is hidden and stops as soon as you
+  lock in. When it reaches zero, your current pin is submitted (or an empty guess scores zero).
+- **Scoring** — up to 1,000 points per round:
+  - Temperature accuracy (700): the pin's interpolated, rounded reading is compared with the
+    target. `700 × max(0, 1 − gap ÷ 25)`.
+  - Proximity (300): haversine distance to the nearest sampled place that reports the target.
+    `300 × max(0, 1 − km ÷ 4000)`.
+- **Streak** — consecutive rounds scoring 700 or more.
+- **Endless run** — keep going round after round until you press **End run**. Your best run,
+  best round, longest streak and total runs live in `localStorage`.
+
+Map controls: drag to pan, pinch or scroll to zoom, tap to place a pin, drag the pin to
+fine-tune (it floats above your finger on touch screens). Keyboard: `Enter` locks in or moves
+to the next round when focus is not on a control.
+
+## Live weather
+
+- Data comes straight from the browser to [Open-Meteo](https://open-meteo.com/) (no API key):
+  450 points on a 12° grid (30 longitudes × 15 latitudes), fetched in 5 batches of 100
+  coordinates with a small concurrency cap and retries.
+- Open-Meteo's free tier counts one API call per location, limited to 600 calls/minute,
+  5,000/hour and 10,000/day per IP, so one snapshot costs 450 calls. Batches are sized to
+  stay inside that budget (even with one retried batch). On a 429 rate-limit response the
+  client stops dispatching the remaining batches, surfaces when the quota reopens, and does
+  not retry on the short backoff schedule.
+- The snapshot is frozen for the whole run and cached in `localStorage` for 30 minutes. If a
+  refresh fails, the game falls back to the cached snapshot and tells you it is doing so.
+- Targets are whole-degree integers that actually occur in the snapshot (within −50…50 °C),
+  avoiding the previous three targets whenever possible.
+- Heatmap texture is baked in the browser from the same bilinear field used for scoring.
+
+Weather data by Open-Meteo (CC BY 4.0). Map outlines from Natural Earth via `world-atlas`.
+
+## Tests
+
+```bash
+npm test                             # Vitest unit tests (grid maths, projection/framing, scoring, targets, weather)
+npx playwright install chromium      # once, if Chromium is not already available
+npm run test:e2e                     # Playwright: desktop + Pixel 7, weather mocked
+```
+
+The E2E suite mocks the Open-Meteo endpoint with a deterministic synthetic planet and covers a
+full round (pin → lock in → heatmap → next round → end run → menu), timer auto-submit, the
+weather error/retry path, rate-limit handling, and the stale-cache fallback. The full-round test also checks that the
+pin's reading is taken at the latitude under the tapped pixel and that the reveal camera keeps
+the pin, nearest match and their labels clear of the result sheet.
+
+Visual QA screenshots at several viewports (desktop, two phones, short landscape, tablet) can be
+generated with:
+
+```powershell
+# PowerShell
+$env:QA = '1'; npx playwright test e2e/visual.spec.ts --project=desktop
+# bash
+QA=1 npx playwright test e2e/visual.spec.ts --project=desktop
+```
+
+Screenshots go to `qa-shots/` unless `QA_OUT` is set.
+
+## Project layout
+
+```
+src/
+  App.tsx                  game phases, timer, run + stats state
+  components/              Landing, HUD, ResultSheet, SummaryModal, MapCanvas, icons
+  game/                    scoring, target selection, storage, rating labels, types
+  weather/                 grid maths, Open-Meteo batching client
+  map/                     Three.js scene, base map texture, heatmap texture + shaders
+  data/places.ts           overlay labels
+  styles.css               design tokens and mobile-first layout
+tests/                     Vitest unit tests
+e2e/                       Playwright specs + mocked weather
+```

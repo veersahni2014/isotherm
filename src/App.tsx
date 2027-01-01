@@ -1,0 +1,530 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { GeoPoint, GuessResult, RunState, Stats, WeatherSnapshot } from './game/types';
+import { SCORING, scoreGuess } from './game/scoring';
+import { pickTarget } from './game/target';
+import { isFreshSnapshot, formatSnapshotTime, clampPinLat } from './weather/grid';
+import { buildBatches, fetchWeatherSnapshot } from './weather/openMeteo';
+import {
+  loadCachedSnapshot,
+  loadStats,
+  saveSnapshot,
+  saveStats,
+} from './game/storage';
+import { MapCanvas, type MapHandle } from './components/MapCanvas';
+import { Landing, type WeatherUiState } from './components/Landing';
+import { ActionBar, ObjectiveCard, TopBar, ZoomControls } from './components/Hud';
+import { ResultSheet } from './components/ResultSheet';
+import { SummaryModal } from './components/SummaryModal';
+import type { PixelRect } from './map/view';
+
+type Phase = 'menu' | 'guessing' | 'revealing' | 'summary';
+
+const ROUND_MS = 45_000;
+const TOTAL_BATCHES = buildBatches().length;
+
+export default function App() {
+  const [phase, setPhase] = useState<Phase>('menu');
+  const phaseRef = useRef<Phase>('menu');
+
+  const [snapshot, setSnapshot] = useState<WeatherSnapshot | null>(null);
+  const snapshotRef = useRef<WeatherSnapshot | null>(null);
+
+  const [weather, setWeather] = useState<WeatherUiState>({
+    status: 'loading',
+    progress: 0,
+    completed: 0,
+    total: TOTAL_BATCHES,
+    error: null,
+    usingStale: false,
+  });
+  const fetchPromiseRef = useRef<Promise<WeatherSnapshot | null> | null>(null);
+
+  const [run, setRun] = useState<RunState | null>(null);
+  const runRef = useRef<RunState | null>(null);
+
+  const [pin, setPin] = useState<GeoPoint | null>(null);
+  const pinRef = useRef<GeoPoint | null>(null);
+
+  const [result, setResult] = useState<GuessResult | null>(null);
+  const resultRef = useRef<GuessResult | null>(null);
+
+  const [remainingMs, setRemainingMs] = useState(ROUND_MS);
+  const remainingRef = useRef(ROUND_MS);
+  const lockedRef = useRef(false);
+
+  const [stats, setStats] = useState<Stats>(() => loadStats());
+  const statsRef = useRef(stats);
+  statsRef.current = stats;
+
+  const [mapReady, setMapReady] = useState(false);
+  const [mapError, setMapError] = useState<string | null>(null);
+  const [isStarting, setIsStarting] = useState(false);
+  const startingRef = useRef(false);
+
+  const mapRef = useRef<MapHandle>(null);
+
+  // ---------------------------------------------------------------------------
+  // Result sheet measurement: the map camera frames the reveal clear of it
+  // ---------------------------------------------------------------------------
+
+  const sheetElementRef = useRef<HTMLElement | null>(null);
+  const sheetObserverRef = useRef<ResizeObserver | null>(null);
+
+  const measureSheet = useCallback(() => {
+    const element = sheetElementRef.current;
+    if (!element) return;
+    // offset* gives the laid-out box, unaffected by the slide-in transform.
+    const rect: PixelRect = {
+      left: element.offsetLeft,
+      top: element.offsetTop,
+      right: element.offsetLeft + element.offsetWidth,
+      bottom: element.offsetTop + element.offsetHeight,
+    };
+    mapRef.current?.setResultSheet(rect);
+  }, []);
+
+  const attachSheet = useCallback(
+    (element: HTMLElement | null) => {
+      sheetObserverRef.current?.disconnect();
+      sheetObserverRef.current = null;
+      sheetElementRef.current = element;
+      if (!element) {
+        mapRef.current?.setResultSheet(null);
+        return;
+      }
+      measureSheet();
+      if (typeof ResizeObserver !== 'undefined') {
+        const observer = new ResizeObserver(() => measureSheet());
+        observer.observe(element);
+        sheetObserverRef.current = observer;
+      }
+    },
+    [measureSheet],
+  );
+
+  useEffect(() => {
+    window.addEventListener('resize', measureSheet);
+    return () => {
+      window.removeEventListener('resize', measureSheet);
+      sheetObserverRef.current?.disconnect();
+      sheetObserverRef.current = null;
+    };
+  }, [measureSheet]);
+
+  // ---------------------------------------------------------------------------
+  // Weather snapshot loading
+  // ---------------------------------------------------------------------------
+
+  const refreshWeather = useCallback(async (): Promise<WeatherSnapshot | null> => {
+    if (fetchPromiseRef.current) return fetchPromiseRef.current;
+
+    const hadSnapshot = snapshotRef.current !== null;
+    const total = buildBatches().length;
+    const promise = (async (): Promise<WeatherSnapshot | null> => {
+      setWeather((prev) => ({
+        status: hadSnapshot ? 'refreshing' : 'loading',
+        progress: 0,
+        completed: 0,
+        total,
+        error: null,
+        usingStale: prev.usingStale,
+      }));
+
+      try {
+        const fresh = await fetchWeatherSnapshot({
+          onProgress: (completed, batches) => {
+            setWeather((prev) => ({
+              ...prev,
+              completed,
+              total: batches,
+              progress: batches > 0 ? completed / batches : 0,
+            }));
+          },
+        });
+        snapshotRef.current = fresh;
+        setSnapshot(fresh);
+        saveSnapshot(fresh);
+        setWeather({
+          status: 'ready',
+          progress: 1,
+          completed: total,
+          total,
+          error: null,
+          usingStale: false,
+        });
+        return fresh;
+      } catch (error) {
+        const fallback = snapshotRef.current;
+        const message =
+          error instanceof Error ? error.message : 'The live weather service could not be reached.';
+        if (fallback) {
+          setWeather({
+            status: 'ready',
+            progress: 1,
+            completed: total,
+            total,
+            error: `Live weather could not be refreshed (${message})`,
+            usingStale: true,
+          });
+          return fallback;
+        }
+        setWeather({
+          status: 'error',
+          progress: 0,
+          completed: 0,
+          total,
+          error: message,
+          usingStale: false,
+        });
+        return null;
+      } finally {
+        fetchPromiseRef.current = null;
+      }
+    })();
+
+    fetchPromiseRef.current = promise;
+    return promise;
+  }, []);
+
+  useEffect(() => {
+    const cached = loadCachedSnapshot();
+    if (cached) {
+      snapshotRef.current = cached;
+      setSnapshot(cached);
+      if (isFreshSnapshot(cached)) {
+        setWeather({
+          status: 'ready',
+          progress: 1,
+          completed: TOTAL_BATCHES,
+          total: TOTAL_BATCHES,
+          error: null,
+          usingStale: false,
+        });
+        return;
+      }
+    }
+    void refreshWeather();
+  }, [refreshWeather]);
+
+  // ---------------------------------------------------------------------------
+  // Run control
+  // ---------------------------------------------------------------------------
+
+  const beginRun = useCallback((snap: WeatherSnapshot) => {
+    const target = pickTarget(snap, []);
+    const nextRun: RunState = {
+      snapshot: snap,
+      round: 1,
+      target,
+      totalScore: 0,
+      roundsPlayed: 0,
+      strongStreak: 0,
+      bestStreak: 0,
+      bestRound: 0,
+      recentTargets: [target],
+      startBestScore: statsRef.current.bestScore,
+    };
+    runRef.current = nextRun;
+    setRun(nextRun);
+    pinRef.current = null;
+    setPin(null);
+    resultRef.current = null;
+    setResult(null);
+    remainingRef.current = ROUND_MS;
+    setRemainingMs(ROUND_MS);
+    lockedRef.current = false;
+    phaseRef.current = 'guessing';
+    setPhase('guessing');
+  }, []);
+
+  const handleStart = useCallback(async () => {
+    if (startingRef.current) return;
+    startingRef.current = true;
+    setIsStarting(true);
+    try {
+      let snap = snapshotRef.current;
+      if (!snap || !isFreshSnapshot(snap)) {
+        snap = await refreshWeather();
+      }
+      if (!snap) return;
+      beginRun(snap);
+      // Every fresh run starts from the full-world view, wherever the last one ended.
+      mapRef.current?.resetView();
+    } finally {
+      startingRef.current = false;
+      setIsStarting(false);
+    }
+  }, [beginRun, refreshWeather]);
+
+  const handlePick = useCallback((point: GeoPoint) => {
+    if (phaseRef.current !== 'guessing') return;
+    const next = { lat: clampPinLat(point.lat), lon: Math.max(-180, Math.min(180, point.lon)) };
+    pinRef.current = next;
+    setPin(next);
+  }, []);
+
+  const lockIn = useCallback(() => {
+    if (phaseRef.current !== 'guessing' || lockedRef.current) return;
+    const currentRun = runRef.current;
+    if (!currentRun) return;
+    lockedRef.current = true;
+
+    const guess = pinRef.current;
+    const roundResult = scoreGuess(currentRun.snapshot, currentRun.target, guess);
+    resultRef.current = roundResult;
+    setResult(roundResult);
+
+    const totalScore = currentRun.totalScore + roundResult.total;
+    const strongStreak =
+      roundResult.total >= SCORING.strongRoundScore ? currentRun.strongStreak + 1 : 0;
+    const nextRun: RunState = {
+      ...currentRun,
+      totalScore,
+      roundsPlayed: currentRun.roundsPlayed + 1,
+      strongStreak,
+      bestStreak: Math.max(currentRun.bestStreak, strongStreak),
+      bestRound: Math.max(currentRun.bestRound, roundResult.total),
+    };
+    runRef.current = nextRun;
+    setRun(nextRun);
+
+    const previousStats = statsRef.current;
+    const nextStats: Stats = {
+      bestScore: Math.max(previousStats.bestScore, totalScore),
+      bestStreak: Math.max(previousStats.bestStreak, nextRun.bestStreak),
+      bestRound: Math.max(previousStats.bestRound, roundResult.total),
+      runsPlayed: previousStats.runsPlayed,
+    };
+    statsRef.current = nextStats;
+    setStats(nextStats);
+    saveStats(nextStats);
+
+    phaseRef.current = 'revealing';
+    setPhase('revealing');
+  }, []);
+
+  const nextRound = useCallback(() => {
+    if (phaseRef.current !== 'revealing') return;
+    const currentRun = runRef.current;
+    if (!currentRun) return;
+
+    let target: number;
+    try {
+      target = pickTarget(currentRun.snapshot, currentRun.recentTargets);
+    } catch {
+      target = currentRun.target;
+    }
+    const nextRun: RunState = {
+      ...currentRun,
+      round: currentRun.round + 1,
+      target,
+      recentTargets: [...currentRun.recentTargets, target].slice(-3),
+    };
+    runRef.current = nextRun;
+    setRun(nextRun);
+    pinRef.current = null;
+    setPin(null);
+    resultRef.current = null;
+    setResult(null);
+    remainingRef.current = ROUND_MS;
+    setRemainingMs(ROUND_MS);
+    lockedRef.current = false;
+    phaseRef.current = 'guessing';
+    setPhase('guessing');
+    // Every round starts from the default world view, not the previous reveal framing.
+    mapRef.current?.resetView();
+  }, []);
+
+  const endRun = useCallback(() => {
+    const currentPhase = phaseRef.current;
+    if (currentPhase !== 'guessing' && currentPhase !== 'revealing') return;
+    if (runRef.current) {
+      const previousStats = statsRef.current;
+      const nextStats: Stats = { ...previousStats, runsPlayed: previousStats.runsPlayed + 1 };
+      statsRef.current = nextStats;
+      setStats(nextStats);
+      saveStats(nextStats);
+    }
+    phaseRef.current = 'summary';
+    setPhase('summary');
+  }, []);
+
+  const backToMenu = useCallback(() => {
+    if (startingRef.current) return;
+    phaseRef.current = 'menu';
+    setPhase('menu');
+    runRef.current = null;
+    setRun(null);
+    resultRef.current = null;
+    setResult(null);
+    pinRef.current = null;
+    setPin(null);
+    remainingRef.current = ROUND_MS;
+    setRemainingMs(ROUND_MS);
+    lockedRef.current = false;
+  }, []);
+
+  const handleRetry = useCallback(() => {
+    void refreshWeather();
+  }, [refreshWeather]);
+
+  const handleMapReady = useCallback(() => {
+    setMapReady(true);
+    setMapError(null);
+  }, []);
+
+  const handleMapError = useCallback((message: string) => {
+    setMapReady(false);
+    setMapError(message);
+  }, []);
+
+  // ---------------------------------------------------------------------------
+  // Round timer: 45 seconds of active guessing, paused while the tab is hidden
+  // ---------------------------------------------------------------------------
+
+  useEffect(() => {
+    if (phase !== 'guessing') return undefined;
+
+    let deadline = performance.now() + Math.max(0, remainingRef.current);
+    let paused = document.hidden;
+
+    const handleVisibility = (): void => {
+      if (document.hidden) {
+        if (!paused) {
+          remainingRef.current = Math.max(0, deadline - performance.now());
+          paused = true;
+        }
+      } else if (paused) {
+        paused = false;
+        deadline = performance.now() + remainingRef.current;
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    const interval = window.setInterval(() => {
+      if (paused) return;
+      const remaining = Math.max(0, deadline - performance.now());
+      remainingRef.current = remaining;
+      setRemainingMs(remaining);
+      if (remaining <= 0) {
+        window.clearInterval(interval);
+        lockIn();
+      }
+    }, 100);
+
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [phase, run?.round, lockIn]);
+
+  // Keyboard shortcuts: Enter locks in / advances when focus isn't on a control.
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if (event.defaultPrevented || event.repeat || event.metaKey || event.ctrlKey || event.altKey) {
+        return;
+      }
+      if (event.key !== 'Enter') return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('button, a, input, select, textarea, [role="button"]')) return;
+
+      if (phaseRef.current === 'guessing' && pinRef.current) {
+        event.preventDefault();
+        lockIn();
+      } else if (phaseRef.current === 'revealing') {
+        event.preventDefault();
+        nextRound();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [lockIn, nextRound]);
+
+  // ---------------------------------------------------------------------------
+  // Render
+  // ---------------------------------------------------------------------------
+
+  const showHud = (phase === 'guessing' || phase === 'revealing') && run !== null;
+  const showResult = phase === 'revealing' && result !== null && run !== null;
+  const lastUpdatedLabel = snapshot ? formatSnapshotTime(snapshot.fetchedAt) : null;
+
+  return (
+    <div className={`app app--${phase}`}>
+      <MapCanvas
+        ref={mapRef}
+        snapshot={snapshot}
+        pin={pin}
+        reveal={phase === 'revealing' ? result : null}
+        interactive={phase === 'guessing'}
+        onPick={handlePick}
+        onReady={handleMapReady}
+        onError={handleMapError}
+      />
+
+      <div className="app__vignette" aria-hidden="true" />
+
+      {showHud && run ? (
+        <>
+          <div className="hud">
+            <TopBar round={run.round} totalScore={run.totalScore} onEndRun={endRun} />
+            {phase === 'guessing' ? (
+              <ObjectiveCard target={run.target} remainingMs={remainingMs} totalMs={ROUND_MS} />
+            ) : null}
+          </div>
+
+          {phase === 'guessing' ? (
+            <>
+              <ZoomControls
+                onZoomIn={() => mapRef.current?.zoomIn()}
+                onZoomOut={() => mapRef.current?.zoomOut()}
+                onReset={() => mapRef.current?.resetView()}
+              />
+              <ActionBar hasPin={pin !== null} onLockIn={lockIn} />
+            </>
+          ) : null}
+
+          <p className="map-credit" aria-hidden="true">
+            Weather by Open-Meteo · Map by Natural Earth
+          </p>
+        </>
+      ) : null}
+
+      {showResult && result && run ? (
+        <ResultSheet key={run.round} ref={attachSheet} result={result} round={run.round} onNext={nextRound} />
+      ) : null}
+
+      {phase === 'menu' ? (
+        <Landing
+          weather={weather}
+          mapReady={mapReady}
+          mapError={mapError}
+          stats={stats}
+          isStarting={isStarting}
+          lastUpdatedLabel={lastUpdatedLabel}
+          onStart={() => {
+            void handleStart();
+          }}
+          onRetry={handleRetry}
+        />
+      ) : null}
+
+      {phase === 'summary' && run ? (
+        <SummaryModal
+          summary={{
+            totalScore: run.totalScore,
+            roundsPlayed: run.roundsPlayed,
+            bestRound: run.bestRound,
+            bestStreak: run.bestStreak,
+            startBestScore: run.startBestScore,
+          }}
+          stats={stats}
+          isStarting={isStarting}
+          onPlayAgain={() => {
+            void handleStart();
+          }}
+          onMenu={backToMenu}
+        />
+      ) : null}
+    </div>
+  );
+}
