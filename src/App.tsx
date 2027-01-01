@@ -4,7 +4,8 @@ import { scoreGuess } from './game/scoring';
 import { gradeOrdinal, gradeRun } from './game/grade';
 import { pickTarget } from './game/target';
 import { isFreshSnapshot, formatSnapshotTime, clampPinLat } from './weather/grid';
-import { buildBatches, fetchWeatherSnapshot } from './weather/openMeteo';
+import { FALLBACK_SNAPSHOT } from './weather/fallbackSnapshot';
+import { RateLimitError, buildBatches, fetchWeatherSnapshot } from './weather/openMeteo';
 import {
   loadCachedSnapshot,
   loadPlayerName,
@@ -195,10 +196,18 @@ export default function App() {
         });
         return fresh;
       } catch (error) {
-        const fallback = snapshotRef.current;
         const message =
           error instanceof Error ? error.message : 'The live weather service could not be reached.';
-        if (fallback) {
+        // Prefer this device's last successful snapshot. If the quota blocked a
+        // first-time visitor (nothing cached yet), still let them play on the
+        // bundled snapshot of real last-recorded readings.
+        const recordedFallback =
+          snapshotRef.current ?? (error instanceof RateLimitError ? FALLBACK_SNAPSHOT : null);
+        if (recordedFallback) {
+          if (snapshotRef.current === null) {
+            snapshotRef.current = recordedFallback;
+            setSnapshot(recordedFallback);
+          }
           setWeather({
             status: 'ready',
             progress: 1,
@@ -207,7 +216,7 @@ export default function App() {
             error: `Live weather could not be refreshed (${message})`,
             usingStale: true,
           });
-          return fallback;
+          return recordedFallback;
         }
         setWeather({
           status: 'error',

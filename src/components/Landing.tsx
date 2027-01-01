@@ -228,8 +228,8 @@ export function Landing({
             {weather.status === 'ready' && weather.usingStale ? (
               <div className="weather-note weather-note--stale" role="status">
                 <span>
-                  {weather.error ?? 'Live weather could not be refreshed.'} Playing with the snapshot
-                  from {lastUpdatedLabel ?? 'earlier'}.
+                  {weather.error ?? 'Live weather could not be refreshed.'} Playing on last recorded
+                  readings from {lastUpdatedLabel ?? 'earlier'}.
                 </span>
                 <button type="button" className="text-button" onClick={onRetry}>
                   Retry

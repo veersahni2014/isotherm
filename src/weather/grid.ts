@@ -180,9 +180,36 @@ export function formatKm(km: number): string {
   return `${Math.round(km).toLocaleString('en-US')} km`;
 }
 
-export function formatSnapshotTime(fetchedAt: number): string {
+const MONTH_LABELS = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+] as const;
+
+/**
+ * "13:05 UTC" for a reading from today (UTC); older readings (for example the
+ * bundled last-recorded fallback) include the date so they can't be mistaken
+ * for live weather.
+ */
+export function formatSnapshotTime(fetchedAt: number, now = Date.now()): string {
   const date = new Date(fetchedAt);
+  const current = new Date(now);
   const hours = String(date.getUTCHours()).padStart(2, '0');
   const minutes = String(date.getUTCMinutes()).padStart(2, '0');
-  return `${hours}:${minutes} UTC`;
+  const time = `${hours}:${minutes} UTC`;
+  const sameUtcDay =
+    date.getUTCFullYear() === current.getUTCFullYear() &&
+    date.getUTCMonth() === current.getUTCMonth() &&
+    date.getUTCDate() === current.getUTCDate();
+  if (sameUtcDay) return time;
+  return `${date.getUTCDate()} ${MONTH_LABELS[date.getUTCMonth()]} ${date.getUTCFullYear()}, ${time}`;
 }

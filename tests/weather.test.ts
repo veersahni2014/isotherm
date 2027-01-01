@@ -4,9 +4,12 @@ import {
   GRID_LATS,
   GRID_LONS,
   SAMPLE_COUNT,
+  formatSnapshotTime,
   interpolateRawTemp,
+  isValidSnapshot,
   sampleCoords,
 } from '../src/weather/grid';
+import { FALLBACK_SNAPSHOT } from '../src/weather/fallbackSnapshot';
 import {
   BATCH_SIZE,
   MAX_CONCURRENCY,
@@ -149,6 +152,40 @@ describe('Open-Meteo rate limits', () => {
     // further batches once the rate limit is known.
     expect(fetchMock).toHaveBeenCalledTimes(MAX_CONCURRENCY);
     expect(fetchMock.mock.calls.length).toBeLessThan(buildBatches().length);
+  });
+});
+
+describe('last recorded weather fallback', () => {
+  it('ships a complete, valid snapshot recorded from Open-Meteo', () => {
+    expect(FALLBACK_SNAPSHOT).not.toBeNull();
+    const snapshot = FALLBACK_SNAPSHOT!;
+    expect(isValidSnapshot(snapshot)).toBe(true);
+    expect(snapshot.dataTime).toBe('2026-12-31T12:00');
+    expect(snapshot.fetchedAt).toBe(Date.parse('2026-12-31T12:00:00Z'));
+
+    const usable = snapshot.temps.filter(
+      (value): value is number => typeof value === 'number' && Number.isFinite(value),
+    );
+    expect(usable).toHaveLength(SAMPLE_COUNT);
+    expect(Math.min(...usable)).toBeGreaterThanOrEqual(-60);
+    expect(Math.max(...usable)).toBeLessThanOrEqual(60);
+
+    // Enough distinct whole-degree readings in the playable range for pickTarget.
+    const targets = new Set(
+      usable.map((value) => Math.floor(value + 0.5)).filter((value) => value >= -50 && value <= 50),
+    );
+    expect(targets.size).toBeGreaterThan(20);
+  });
+
+  it('shows the date for readings recorded on an earlier UTC day', () => {
+    const now = Date.parse('2027-01-01T14:00:00Z');
+    expect(formatSnapshotTime(Date.parse('2027-01-01T13:05:00Z'), now)).toBe('13:05 UTC');
+    expect(formatSnapshotTime(Date.parse('2026-12-31T12:00:00Z'), now)).toBe(
+      '31 Dec 2026, 12:00 UTC',
+    );
+    expect(
+      formatSnapshotTime(Date.parse('2026-12-31T23:59:00Z'), Date.parse('2027-01-01T00:00:00Z')),
+    ).toBe('31 Dec 2026, 23:59 UTC');
   });
 });
 

@@ -124,7 +124,12 @@ to the next round when focus is not on a control.
   client stops dispatching the remaining batches, surfaces when the quota reopens, and does
   not retry on the short backoff schedule.
 - The snapshot is frozen for the whole run and cached in `localStorage` for 30 minutes. If a
-  refresh fails, the game falls back to the cached snapshot and tells you it is doing so.
+  refresh fails, the game keeps playing on that device's last recorded snapshot and says so.
+  If Open-Meteo rate-limits a first-time visitor who has no cached snapshot yet, the game falls
+  back to a bundled snapshot of real recorded readings for all 450 places (Open-Meteo
+  Historical Forecast API, 2026-12-31 12:00 UTC, `src/data/fallbackSnapshot.json`), shows its
+  recorded timestamp, and still lets the player start. The bundled fallback is not written to
+  the live cache; other failures with no cache still show the retryable weather error.
 - Targets are whole-degree integers that actually occur in the snapshot (within −50…50 °C),
   avoiding the previous three targets whenever possible.
 - Heatmap texture is baked in the browser from the same bilinear field used for scoring.
@@ -146,7 +151,8 @@ presence), so tests are hermetic. It covers a full round (pin → lock in → he
 settled run multiplier (including incomplete early-ended runs earning no letter grade and
 legacy v1 records being cleared), the live-player count in both placements and its hidden
 state when the broker fails, the five-round cap and summary, timer auto-submit, the weather
-error/retry path, rate-limit handling, and the stale-cache fallback. The full-round test also
+error/retry path, rate-limit handling, the stale-cache fallback, and playing a first round on
+the bundled last-recorded readings when a rate limit hits a cold visitor with no cache. The full-round test also
 checks that the pin's reading is taken at the latitude under the tapped pixel and that the
 reveal camera keeps the pin, nearest match and their labels clear of the result sheet.
 
@@ -180,6 +186,7 @@ src/
   hooks/                   usePresence, useLeaderboard, useNow
   map/                     Three.js scene, base map texture, heatmap texture + shaders
   data/places.ts           overlay labels
+  data/fallbackSnapshot.json  real recorded readings for rate-limited cold starts
   styles.css               design tokens and mobile-first layout
 tests/                     Vitest unit tests
 e2e/                       Playwright specs + mocked weather and shared in-memory MQTT broker

@@ -405,23 +405,53 @@ test.describe('Isotherm', () => {
     expect(errors.filter((message) => !message.includes('503'))).toEqual([]);
   });
 
-  test('reports a rate-limited forecast without retrying every batch', async ({ page }) => {
+  test('runs on last recorded readings when the forecast is rate-limited and nothing is cached', async ({
+    page,
+  }, testInfo) => {
     const errors = collectPageErrors(page);
+    const isMobile = testInfo.project.name === 'mobile';
     await mockPresence(page);
     const weather = await mockOpenMeteo(page, { failStatus: 429 });
 
     await page.goto('/');
-    const note = page.locator('.weather-note--error');
+    const note = page.locator('.weather-note--stale');
+    const start = page.locator('.landing__start');
     await expect(note).toBeVisible({ timeout: 20_000 });
     await expect(note).toContainText('rate limit reached');
     await expect(note).toContainText('Try again after');
-    await expect(page.locator('.landing__start')).toBeDisabled();
-    await expect(page.locator('.landing__start')).toHaveText('Weather unavailable');
+    await expect(note).toContainText('Playing on last recorded readings from');
+    await expect(note).toContainText('12:00 UTC');
 
     // Only the initial worker pool went out: the remaining batches were not
     // dispatched and nothing was retried on the short backoff schedule.
     expect(weather.getRequestCount()).toBeGreaterThan(0);
     expect(weather.getRequestCount()).toBeLessThan(BATCH_COUNT);
+
+    // The bundled last-recorded snapshot is not a live reading, so it is not
+    // written to the device's live cache.
+    expect(await page.evaluate(() => window.localStorage.getItem('isotherm.snapshot.v1'))).toBeNull();
+
+    // A cold visitor can still start and play a round on the recorded readings.
+    await expect(start).toBeDisabled();
+    await page.locator('#player-name').fill('Veer');
+    await expect(start).toBeEnabled();
+    await expect(start).toHaveText('Start a run');
+    await start.click();
+    await expect(page.locator('.objective')).toBeVisible({ timeout: 20_000 });
+    await expect(page.locator('.score-chip__round')).toHaveText('R1/5');
+
+    const viewport = page.viewportSize();
+    if (!viewport) throw new Error('Expected a fixed viewport in tests.');
+    const cx = Math.round(viewport.width * 0.42);
+    const cy = Math.round(viewport.height * 0.32);
+    if (isMobile) await page.touchscreen.tap(cx, cy);
+    else await page.mouse.click(cx, cy);
+    await expect(page.locator('.map-pin')).toHaveClass(/is-visible/);
+    await page.locator('.lock-button').click();
+    await expect(page.locator('.result-sheet')).toBeVisible();
+    expect(
+      await page.locator('.result-total').getAttribute('aria-label'),
+    ).toMatch(/^\d+ out of 1000 points$/);
 
     expect(errors.filter((message) => !message.includes('429'))).toEqual([]);
   });
