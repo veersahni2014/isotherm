@@ -216,6 +216,49 @@ test.describe('Live leaderboard', () => {
     expect(errors).toEqual([]);
   });
 
+  test('keeps the last seen board while the broker is down and reconnects with Retry now', async ({
+    page,
+  }) => {
+    const errors = collectPageErrors(page);
+    const broker = new MockMqttBroker();
+    const keys = periodKeysAt(Date.now());
+    seedScore(broker, keys, 'today', 'Ada', 9_600);
+    seedScore(broker, keys, 'today', 'Kunal', 9_000);
+    seedScore(broker, keys, 'today', 'Mira', 9_000);
+
+    const controller = await broker.use(page, { peers: [] });
+    await mockOpenMeteo(page);
+    await page.goto('/');
+    await waitForHome(page, 'Kunal');
+    await page.locator('.lb-preview').getByRole('button', { name: 'View full leaderboard' }).click();
+
+    const overlay = page.locator('.lb-overlay');
+    const panel = overlay.locator('.lb-overlay__panel');
+    await expect(overlay).toBeVisible();
+    const banner = panel.locator('.lb-overlay__banner');
+    await expect(banner).toHaveCount(0);
+    await expect(panel.locator('.lb-podium__item')).toHaveCount(3);
+    await expect(panel.locator('.lb-overlay__summary')).toContainText('3 players');
+
+    // Simulate a broker outage: sockets drop and immediate reconnects are refused.
+    controller.setFail(true);
+    controller.disconnect();
+    await expect(banner).toBeVisible();
+    await expect(banner).toContainText('Reconnecting — showing last seen standings.');
+    await expect(panel.locator('.lb-status')).toHaveText('Reconnecting');
+    await expect(panel.locator('.lb-podium__item')).toHaveCount(3);
+    await expect(panel.locator('.lb-overlay__summary')).toContainText('3 players');
+
+    // Recover without reloading: the banner's Retry now skips the backoff.
+    controller.setFail(false);
+    await banner.getByRole('button', { name: 'Retry now' }).click();
+    await expect(panel.locator('.lb-overlay__banner')).toHaveCount(0);
+    await expect(panel.locator('.lb-status')).toHaveText('Live');
+    await expect(panel.locator('.lb-podium__item')).toHaveCount(3);
+    await expect(panel.locator('.lb-podium__item.is-you')).toContainText('Kunal');
+    expect(errors).toEqual([]);
+  });
+
   test('caps the visible list at 50 and pins your own row below it', async ({ page }) => {
     const errors = collectPageErrors(page);
     const broker = new MockMqttBroker();

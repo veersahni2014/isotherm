@@ -14,12 +14,15 @@ import {
   playersLabel,
   resetSummary,
 } from './LeaderboardTabs';
+import { SoundToggle } from './SoundToggle';
 
 interface LeaderboardOverlayProps {
   leaderboard: LeaderboardState;
   playerName: string;
+  soundEnabled: boolean;
   onClose: () => void;
   onRetry: () => void;
+  onToggleSound: () => void;
 }
 
 const FOCUSABLE_SELECTOR =
@@ -89,8 +92,10 @@ function RankedRows({ entries, playerKey }: { entries: RankedEntry[]; playerKey:
 export function LeaderboardOverlay({
   leaderboard,
   playerName,
+  soundEnabled,
   onClose,
   onRetry,
+  onToggleSound,
 }: LeaderboardOverlayProps) {
   const [period, setPeriod] = useState<PeriodKind>('today');
   const now = useNow();
@@ -193,6 +198,11 @@ export function LeaderboardOverlay({
           </div>
           <div className="lb-overlay__tools">
             <LeaderboardStatusPill status={leaderboard.status} />
+            <SoundToggle
+              enabled={soundEnabled}
+              onToggle={onToggleSound}
+              className="sound-toggle--overlay"
+            />
             <button
               type="button"
               className="lb-overlay__close"
@@ -211,11 +221,16 @@ export function LeaderboardOverlay({
         </div>
 
         {leaderboard.status !== 'live' && ranked.length > 0 ? (
-          <p className="lb-overlay__banner" role="status">
-            {leaderboard.status === 'offline'
-              ? 'Reconnecting — showing last seen standings.'
-              : 'Connecting — showing last seen standings.'}
-          </p>
+          <div className="lb-overlay__banner" role="status">
+            <span>
+              {leaderboard.status === 'offline'
+                ? 'Reconnecting — showing last seen standings.'
+                : 'Connecting — showing last seen standings.'}
+            </span>
+            <button type="button" className="lb-overlay__banner-retry" onClick={onRetry}>
+              Retry now
+            </button>
+          </div>
         ) : null}
 
         <div

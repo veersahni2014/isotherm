@@ -164,3 +164,22 @@ export function ThermometerIcon(props: IconProps) {
     </SvgBase>
   );
 }
+
+export function SoundOnIcon(props: IconProps) {
+  return (
+    <SvgBase {...props}>
+      <path d="M4 9.5v5h3.3L12 18.5v-13L7.3 9.5H4Z" />
+      <path d="M15.4 9.2a4 4 0 0 1 0 5.6" />
+      <path d="M18.1 6.7a7.5 7.5 0 0 1 0 10.6" />
+    </SvgBase>
+  );
+}
+
+export function SoundOffIcon(props: IconProps) {
+  return (
+    <SvgBase {...props}>
+      <path d="M4 9.5v5h3.3L12 18.5v-13L7.3 9.5H4Z" />
+      <path d="m16 9.5 5 5M21 9.5l-5 5" />
+    </SvgBase>
+  );
+}

@@ -13,6 +13,7 @@ import {
 } from './Icons';
 import { PresenceBadge } from './Hud';
 import { LeaderboardPreview } from './LeaderboardPreview';
+import { SoundToggle } from './SoundToggle';
 
 export type WeatherStatus = 'loading' | 'refreshing' | 'ready' | 'error';
 
@@ -35,10 +36,12 @@ interface LandingProps {
   leaderboard: LeaderboardState;
   isStarting: boolean;
   lastUpdatedLabel: string | null;
+  soundEnabled: boolean;
   onPlayerNameChange: (value: string) => void;
   onStart: () => void;
   onRetry: () => void;
   onOpenLeaderboard: () => void;
+  onToggleSound: () => void;
 }
 
 const STEPS = [
@@ -72,10 +75,12 @@ export function Landing({
   leaderboard,
   isStarting,
   lastUpdatedLabel,
+  soundEnabled,
   onPlayerNameChange,
   onStart,
   onRetry,
   onOpenLeaderboard,
+  onToggleSound,
 }: LandingProps) {
   const isBusy =
     isStarting ||
@@ -108,6 +113,7 @@ export function Landing({
                 <span className="eyebrow">A live world-weather game</span>
               </div>
               {onlineCount !== null ? <PresenceBadge count={onlineCount} /> : null}
+              <SoundToggle enabled={soundEnabled} onToggle={onToggleSound} />
             </div>
             <h1 className="hero__title" id="landing-title">
               ISOTHERM

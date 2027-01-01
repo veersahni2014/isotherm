@@ -8,6 +8,8 @@ export interface UseLeaderboardResult extends LeaderboardState {
   submitRun: (input: SubmitRunInput) => PeriodKind[];
   /** Skip the reconnect backoff after a visible failure. */
   retry: () => void;
+  /** Ask connected peers to re-announce their bests (rate-limited). */
+  refresh: () => void;
 }
 
 function unavailableState(): LeaderboardState {
@@ -48,17 +50,23 @@ export function useLeaderboard(): UseLeaderboardResult {
     client.start();
 
     const handleVisibility = (): void => {
-      if (!document.hidden) client.wake();
+      if (document.hidden) client.flush();
+      else client.wake();
     };
     const handleOnline = (): void => {
       client.wake();
     };
+    const handlePageHide = (): void => {
+      client.flush();
+    };
     document.addEventListener('visibilitychange', handleVisibility);
     window.addEventListener('online', handleOnline);
+    window.addEventListener('pagehide', handlePageHide);
 
     return () => {
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('online', handleOnline);
+      window.removeEventListener('pagehide', handlePageHide);
       client.setOnUpdate(undefined);
       client.stop();
     };
@@ -72,5 +80,9 @@ export function useLeaderboard(): UseLeaderboardResult {
     clientRef.current?.retry();
   }, []);
 
-  return { ...state, submitRun, retry };
+  const refresh = useCallback((): void => {
+    clientRef.current?.refresh();
+  }, []);
+
+  return { ...state, submitRun, retry, refresh };
 }

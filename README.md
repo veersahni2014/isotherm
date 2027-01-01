@@ -99,19 +99,52 @@ The landing screen, in-game top bar and run summary all feed into a live leaderb
   JSON payload (`v`, `n`, `s`, `r`, `t`). Clients subscribe to `a/+`, today's `d/{date}/+`,
   this week's `w/{monday}/+` and a non-retained sync topic; on subscribe they receive the current
   retained values immediately, keep only the highest valid score per name (1–10,000, exactly 5
-  rounds), and publish only their own improvements. A sync request makes online peers re-seed
-  their own bests if the broker has lost retained data; cached last-seen rows fill the UI while
-  connecting or offline. At UTC midnight/Monday the client unsubscribes from the expired topics
-  and clears those boards.
+  rounds), and publish improvements. At UTC midnight/Monday the client unsubscribes from the
+  expired topics and clears those boards.
+- **How it stays reliable.**
+  - **Self-healing retained data.** On every (re)connect the client keeps its last-seen rows on
+    screen, waits about 1.2 seconds for the broker's retained batch and peer sync replies, then
+    publishes retained copies of only the entries that connection has not confirmed at an equal
+    or higher score (top 50 per board plus your own). A returning visitor with a cache therefore
+    rebuilds rows the broker lost, and a cached score beats a lower value the broker still has.
+    Confirmed rows are never overwritten with lower values.
+  - **Offline submissions and anti-entropy.** Runs finished offline stay queued in memory and
+    `localStorage`, appear immediately in the UI, and are published after reconnect. Sync
+    requests are randomised, coalesced and rate-limited once per 15 seconds; every live client
+    also asks peers to re-announce every 2 minutes and whenever the full overlay opens. The
+    last-seen cache is flushed when the page hides or unloads.
+  - **Dead-link detection and recovery.** A 12-second CONNECT/SUBSCRIBE watchdog and an 8-second
+    ping-reply watchdog close half-dead sockets and reconnect with jittered backoff (1–15s), so
+    the badge cannot sit on “Live” over a silent link. While offline the overlay keeps the last
+    seen board and offers **Retry now** to skip the backoff.
 - **Best-effort by design.** There is no server authority and no database: scores and names
   are client-supplied, so anyone can publish a fake score or use another name, and the public
-  broker may drop retained messages at any time. The board is labelled simply “Live” and makes
+  broker may drop retained messages at any time. A brand-new device cannot rebuild a wiped board
+  if no cached or online player has those rows yet. The board is labelled simply “Live” and makes
   no promise of permanence. Only the display name, score and completion timestamp are published
   — no device ids, locations or other personal data.
 
 Map controls: drag to pan, pinch or scroll to zoom, tap to place a pin, drag the pin to
 fine-tune (it floats above your finger on touch screens). Keyboard: `Enter` locks in or moves
 to the next round when focus is not on a control.
+
+### Sound effects
+
+Every cue is synthesized in the browser with the Web Audio API — no audio files to download and
+no network requests:
+
+- a short rising phrase when a run starts;
+- a score-aware chime when a guess is locked in (brighter for 850+, softer for lower scores, a
+  low bump for an empty guess);
+- one soft beep for each of the final five seconds;
+- a grade-dependent fanfare for completed runs on the summary, or a gentler two-note phrase for
+  an early end. Zero-round runs stay silent.
+
+Sound is on by default. Toggle it with the speaker button on the landing screen or in the
+leaderboard overlay header, or press `M` anywhere outside a text field. The choice is saved as
+`isotherm.sound.v1` in `localStorage`. The `AudioContext` is created lazily inside the first
+click or key press to respect browser autoplay rules, and every audio failure is swallowed so
+sound can never block the game.
 
 ## Live weather
 
@@ -159,7 +192,11 @@ reveal camera keeps the pin, nearest match and their labels clear of the result 
 Leaderboard E2E coverage adds a shared two-context mock broker to verify the landing preview,
 top-three podium with ties, tab keyboard navigation, focus trap/restore, the top-50 cap with a
 pinned own row, a full five-round run publishing retained scores to another tab in real time,
-early-ended runs posting nothing, and the timer pausing while the overlay is open.
+early-ended runs posting nothing, the overlay pausing the timer, and recovering from a broker
+outage with the last-seen board and **Retry now**. Unit tests cover cache re-seeding, never
+overwriting higher confirmed scores, handshake and ping/pong watchdogs, periodic sync, cache
+flush and the sound cue design. Sound E2E tests count real `OscillatorNode` starts to verify
+start, round and summary cues, plus mute toggling, the `M` shortcut and preference persistence.
 
 Visual QA screenshots at several viewports (desktop, two phones, short landscape, tablet) can be
 generated with:
@@ -178,12 +215,13 @@ Screenshots go to `qa-shots/` unless `QA_OUT` is set.
 ```
 src/
   App.tsx                  game phases, timer, run + stats state, leaderboard wiring
-  components/              Landing, HUD, ResultSheet, SummaryModal, MapCanvas, Leaderboard* overlays, icons
+  components/              Landing, HUD, ResultSheet, SummaryModal, MapCanvas, Leaderboard* overlays, SoundToggle, icons
+  audio/                   Web Audio sound cue design + engine
   game/                    scoring, grades + run settlement, target selection, storage, player names, run limits, types
   leaderboard/             UTC periods, topic protocol + validation, ranking, local cache
-  weather/                 grid maths, Open-Meteo batching client
-  net/                     tiny MQTT 3.1.1 codec, presence client, leaderboard client
-  hooks/                   usePresence, useLeaderboard, useNow
+  weather/                 grid maths, Open-Meteo batching client, bundled rate-limit fallback
+  net/                     tiny MQTT 3.1.1 codec, presence client, reliable leaderboard client
+  hooks/                   usePresence, useLeaderboard, useSound, useNow
   map/                     Three.js scene, base map texture, heatmap texture + shaders
   data/places.ts           overlay labels
   data/fallbackSnapshot.json  real recorded readings for rate-limited cold starts

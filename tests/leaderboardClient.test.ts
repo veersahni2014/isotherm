@@ -12,6 +12,7 @@ import {
 } from '../src/leaderboard/protocol';
 import {
   activeOwnBests,
+  readCachedBoard,
   readOwnBests,
   writeCachedBoard,
   writeOwnBests,
@@ -28,6 +29,7 @@ import {
   decodePackets,
   decodeText,
   encodeConnack,
+  encodePingresp,
   encodePublish,
   encodeSuback,
   parsePublish,
@@ -226,6 +228,10 @@ function createClient(overrides: LeaderboardClientOptions = {}): Harness {
     syncDelayMaxMs: 300,
     syncReplyMinMs: 15_000,
     cacheDebounceMs: 0,
+    handshakeTimeoutMs: 5_000,
+    pongTimeoutMs: 1_000,
+    reseedDelayMs: 500,
+    syncIntervalMs: 10_000_000,
     ...overrides,
   });
   client.setOnUpdate((state) => states.push(state));
@@ -365,6 +371,52 @@ describe('LeaderboardClient connection', () => {
     expect(states.at(-1)?.status).toBe('live');
     client.stop();
   });
+
+  it('retries when the broker accepts the socket but never completes the handshake', () => {
+    const { client, states, socket } = createClient({ handshakeTimeoutMs: 1_000 });
+    client.start();
+    const first = socket();
+    first.open();
+
+    vi.advanceTimersByTime(999);
+    expect(first.closedByClient).toBe(false);
+    vi.advanceTimersByTime(1);
+    expect(first.closedByClient).toBe(true);
+    expect(states.at(-1)?.status).toBe('offline');
+
+    // Reconnect after the usual jittered backoff.
+    vi.advanceTimersByTime(999);
+    expect(FakeSocket.instances).toHaveLength(1);
+    vi.advanceTimersByTime(1);
+    expect(FakeSocket.instances).toHaveLength(2);
+    handshake(socket());
+    expect(states.at(-1)?.status).toBe('live');
+    client.stop();
+  });
+
+  it('closes a silent connection when a ping goes unanswered, but stays live on any packet', () => {
+    const { client, states, socket } = createClient({ pingMs: 1_000, pongTimeoutMs: 500 });
+    client.start();
+    const ws = socket();
+    handshake(ws);
+
+    vi.advanceTimersByTime(1_000); // ping #1 sent, pong deadline at +500ms
+    expect(ws.packets().some((packet) => packet.type === MQTT_PACKET.PINGREQ)).toBe(true);
+    vi.advanceTimersByTime(300);
+    ws.receive(encodePingresp()); // proves the link is alive
+    vi.advanceTimersByTime(200);
+    expect(ws.closedByClient).toBe(false);
+    expect(states.at(-1)?.status).toBe('live');
+
+    vi.advanceTimersByTime(500); // ping #2 sent, no reply
+    expect(ws.closedByClient).toBe(false);
+    vi.advanceTimersByTime(499);
+    expect(ws.closedByClient).toBe(false);
+    vi.advanceTimersByTime(1);
+    expect(ws.closedByClient).toBe(true);
+    expect(states.at(-1)?.status).toBe('offline');
+    client.stop();
+  });
 });
 
 describe('LeaderboardClient publishing', () => {
@@ -446,6 +498,11 @@ describe('LeaderboardClient publishing', () => {
       expect(states.at(-1)![period][KEY_KUNAL].score).toBe(8_500);
     }
 
+    // The sync request goes out immediately; unconfirmed boards settle first.
+    expect(publishes(ws)).toEqual([
+      { topic: LEADERBOARD_SYNC_TOPIC, payload: { v: 1, k: 'self' }, retained: false },
+    ]);
+    vi.advanceTimersByTime(500);
     const sent = publishes(ws);
     expect(sent).toHaveLength(4);
     expect(sent.filter((item) => item.retained).map((item) => item.topic).sort()).toEqual(
@@ -459,7 +516,7 @@ describe('LeaderboardClient publishing', () => {
     client.stop();
   });
 
-  it('reconnects after a drop and republishes its own bests without losing boards', () => {
+  it('reconnects after a drop and re-seeds rows the fresh connection does not confirm', () => {
     const { client, states, socket } = createClient();
     client.start();
     const first = socket();
@@ -487,11 +544,25 @@ describe('LeaderboardClient publishing', () => {
     const second = socket();
     handshake(second);
     expect(states.at(-1)?.status).toBe('live');
+    // A fresh connection has confirmed nothing yet; settle, then heal the board.
+    vi.advanceTimersByTime(500);
     const retained = publishes(second).filter((item) => item.retained);
-    expect(retained).toHaveLength(3);
-    for (const item of retained) {
+    expect(retained).toHaveLength(4);
+
+    const kunal = retained.filter((item) => item.payload.n === 'Kunal');
+    expect(kunal.map((item) => item.topic).sort()).toEqual(
+      [
+        scoreTopic('today', KEYS, KEY_KUNAL),
+        scoreTopic('week', KEYS, KEY_KUNAL),
+        scoreTopic('allTime', KEYS, KEY_KUNAL),
+      ].sort(),
+    );
+    for (const item of kunal) {
       expect(item.payload).toMatchObject({ n: 'Kunal', s: 9_200, r: 5 });
     }
+    const ada = retained.find((item) => item.payload.n === 'Ada');
+    expect(ada?.topic).toBe(scoreTopic('today', KEYS, KEY_ADA));
+    expect(ada?.payload).toMatchObject({ n: 'Ada', s: 9_000, r: 5 });
     client.stop();
   });
 
@@ -500,6 +571,7 @@ describe('LeaderboardClient publishing', () => {
     client.start();
     const ws = socket();
     handshake(ws);
+    vi.advanceTimersByTime(500); // let the initial post-connect reseed settle
     client.submitRun({ name: 'Kunal', roundsPlayed: 5, finalTotal: 8_500 });
     ws.clearSent();
 
@@ -537,7 +609,9 @@ describe('LeaderboardClient publishing', () => {
     client.start();
     const ws = socket();
     handshake(ws);
+    vi.advanceTimersByTime(500);
     client.submitRun({ name: 'Kunal', roundsPlayed: 5, finalTotal: 8_000 });
+    ws.receive(scoreMessage('allTime', 'Kunal', 9_600));
     ws.receive(scoreMessage('allTime', 'Kunal', 9_500));
     ws.clearSent();
 
@@ -664,7 +738,7 @@ describe('LeaderboardClient periods and cache', () => {
     client.stop();
   });
 
-  it('shows cached rows as a placeholder, then replaces them with live retained data on connect', () => {
+  function cachedStore(): ReturnType<typeof memoryStorage> {
     const store = memoryStorage();
     writeCachedBoard(
       {
@@ -681,8 +755,11 @@ describe('LeaderboardClient periods and cache', () => {
       { period: 'allTime', periodId: 'all', entry: entry('Kunal', 8_500) },
     ];
     writeOwnBests(own, store);
+    return store;
+  }
 
-    const { client, states, socket } = createClient({ storage: store });
+  it('keeps cached rows on connect and re-seeds the ones the broker does not confirm', () => {
+    const { client, states, socket } = createClient({ storage: cachedStore() });
     expect(client.getState()).toMatchObject({
       status: 'connecting',
       usingCache: true,
@@ -696,14 +773,108 @@ describe('LeaderboardClient periods and cache', () => {
     const after = states.at(-1)!;
     expect(after.status).toBe('live');
     expect(after.usingCache).toBe(false);
-    // Other people's cached rows wait for retained/sync data; our own rows are re-seeded.
-    expect(after.today[KEY_ADA]).toBeUndefined();
+    // Cached rows stay visible and get published retained once the settle window
+    // closes without the broker confirming them.
+    expect(after.today[KEY_ADA].score).toBe(9_000);
     expect(after.today[KEY_KUNAL].score).toBe(8_500);
-    const sent = publishes(ws);
-    expect(sent.filter((item) => item.retained)).toHaveLength(3);
+    expect(publishes(ws)).toEqual([
+      { topic: LEADERBOARD_SYNC_TOPIC, payload: { v: 1, k: 'self' }, retained: false },
+    ]);
 
+    vi.advanceTimersByTime(500);
+    const retained = publishes(ws).filter((item) => item.retained);
+    expect(retained.map((item) => item.topic).sort()).toEqual(
+      [
+        scoreTopic('today', KEYS, KEY_ADA),
+        scoreTopic('today', KEYS, KEY_KUNAL),
+        scoreTopic('week', KEYS, KEY_KUNAL),
+        scoreTopic('allTime', KEYS, KEY_KUNAL),
+      ].sort(),
+    );
+    for (const item of retained) {
+      const expected = item.topic === scoreTopic('today', KEYS, KEY_ADA) ? 9_000 : 8_500;
+      expect(item.payload).toMatchObject({ s: expected, r: 5 });
+    }
+    client.stop();
+  });
+
+  it('periodically asks peers to re-announce and supports a rate-limited on-demand refresh', () => {
+    const { client, socket } = createClient({ syncIntervalMs: 30_000 });
+    client.start();
+    const ws = socket();
+    handshake(ws);
+    ws.clearSent();
+
+    vi.advanceTimersByTime(500); // settle window; nothing to re-seed
+    expect(publishes(ws)).toEqual([]);
+    // A refresh within 10s of the connect request is skipped.
+    client.refresh();
+    expect(publishes(ws)).toEqual([]);
+
+    vi.advanceTimersByTime(10_000); // t = 10.5s
+    client.refresh();
+    expect(publishes(ws)).toEqual([
+      { topic: LEADERBOARD_SYNC_TOPIC, payload: { v: 1, k: 'self' }, retained: false },
+    ]);
+
+    ws.clearSent();
+    vi.advanceTimersByTime(19_500); // periodic sync fires at t = 30s
+    expect(publishes(ws)).toEqual([
+      { topic: LEADERBOARD_SYNC_TOPIC, payload: { v: 1, k: 'self' }, retained: false },
+    ]);
+    client.stop();
+  });
+
+  it('flushes the last-seen board to the cache on demand', () => {
+    const store = memoryStorage();
+    const { client, socket } = createClient({ storage: store, cacheDebounceMs: 60_000 });
+    client.start();
+    const ws = socket();
+    handshake(ws);
     ws.receive(scoreMessage('today', 'Ada', 9_000));
+
+    // The debounced write has not happened yet, but a page-hide flush persists it.
+    expect(readCachedBoard(Date.parse('2027-01-01T12:00:00Z'), store)).toBeNull();
+    client.flush();
+    const cached = readCachedBoard(Date.parse('2027-01-01T12:00:00Z'), store);
+    expect(cached?.boards.today[KEY_ADA].score).toBe(9_000);
+    client.stop();
+  });
+
+  it('never overwrites a cached row when the broker confirms an equal or higher score', () => {
+    const { client, states, socket } = createClient({ storage: cachedStore() });
+    client.start();
+    const ws = socket();
+    handshake(ws);
+    ws.receive(scoreMessage('today', 'Ada', 9_500));
+    ws.receive(scoreMessage('today', 'Ada', 9_300)); // lower duplicate: seen stays at 9,500
+    ws.receive(scoreMessage('today', 'Kunal', 9_000));
+    ws.receive(scoreMessage('week', 'Kunal', 9_000));
+    ws.receive(scoreMessage('allTime', 'Kunal', 9_000));
+
+    vi.advanceTimersByTime(500);
+    const board = states.at(-1)!;
+    expect(board.today[KEY_ADA].score).toBe(9_500);
+    expect(board.today[KEY_KUNAL].score).toBe(9_000);
+    expect(board.week[KEY_KUNAL].score).toBe(9_000);
+    expect(board.allTime[KEY_KUNAL].score).toBe(9_000);
+    expect(publishes(ws).filter((item) => item.retained)).toEqual([]);
+    client.stop();
+  });
+
+  it('re-seeds a cached row when the broker only has a lower value for that name', () => {
+    const { client, states, socket } = createClient({ storage: cachedStore() });
+    client.start();
+    const ws = socket();
+    handshake(ws);
+    // The broker still has an older, lower score for Ada; the cached 9,000 must win.
+    ws.receive(scoreMessage('today', 'Ada', 8_000));
+    vi.advanceTimersByTime(500);
     expect(states.at(-1)?.today[KEY_ADA].score).toBe(9_000);
+    const ada = publishes(ws).find(
+      (item) => item.retained && item.topic === scoreTopic('today', KEYS, KEY_ADA),
+    );
+    expect(ada?.payload).toMatchObject({ n: 'Ada', s: 9_000, r: 5 });
     client.stop();
   });
 
@@ -720,6 +891,7 @@ describe('LeaderboardClient periods and cache', () => {
     expect(activeOwnBests(readOwnBests(store), KEYS)).toHaveLength(2);
     client.start();
     handshake(socket());
+    vi.advanceTimersByTime(500);
     const retained = publishes(socket()).filter((item) => item.retained);
     expect(retained.map((item) => item.topic).sort()).toEqual(
       [scoreTopic('today', KEYS, KEY_KUNAL), scoreTopic('allTime', KEYS, KEY_KUNAL)].sort(),

@@ -18,6 +18,7 @@ import { normalizePlayerName } from './game/player';
 import { MAX_ROUNDS } from './game/run';
 import { usePresence } from './hooks/usePresence';
 import { useLeaderboard } from './hooks/useLeaderboard';
+import { useSound } from './hooks/useSound';
 import { nameKeyFor } from './leaderboard/protocol';
 import { findRanked, gapToNext, rankEntries } from './leaderboard/ranking';
 import type { PeriodKind } from './leaderboard/types';
@@ -67,6 +68,7 @@ export default function App() {
 
   const [remainingMs, setRemainingMs] = useState(ROUND_MS);
   const remainingRef = useRef(ROUND_MS);
+  const lastTickSecondRef = useRef(0);
   const lockedRef = useRef(false);
 
   const [stats, setStats] = useState<Stats>(() => loadStats());
@@ -79,12 +81,22 @@ export default function App() {
   const {
     submitRun: submitLeaderboardRun,
     retry: retryLeaderboard,
+    refresh: refreshLeaderboard,
     ...leaderboardState
   } = useLeaderboard();
   const [leaderboardOpen, setLeaderboardOpen] = useState(false);
   const [lastSubmission, setLastSubmission] = useState<SubmittedRun | null>(null);
+  const {
+    enabled: soundEnabled,
+    unlock: unlockSound,
+    play: playSound,
+    toggle: toggleSound,
+  } = useSound();
 
-  const openLeaderboard = useCallback(() => setLeaderboardOpen(true), []);
+  const openLeaderboard = useCallback(() => {
+    refreshLeaderboard();
+    setLeaderboardOpen(true);
+  }, [refreshLeaderboard]);
   const closeLeaderboard = useCallback(() => setLeaderboardOpen(false), []);
 
   const playerKey = nameKeyFor(playerName);
@@ -282,13 +294,18 @@ export default function App() {
     setResult(null);
     remainingRef.current = ROUND_MS;
     setRemainingMs(ROUND_MS);
+    lastTickSecondRef.current = 0;
     lockedRef.current = false;
     phaseRef.current = 'guessing';
     setPhase('guessing');
-  }, []);
+    playSound({ type: 'start' });
+  }, [playSound]);
 
   const handleStart = useCallback(async () => {
     if (startingRef.current) return;
+    // Unlock audio synchronously inside the click/submit gesture; the weather
+    // refresh below may be asynchronous.
+    unlockSound();
     const name = normalizePlayerName(playerName);
     if (!name) return;
     startingRef.current = true;
@@ -308,7 +325,7 @@ export default function App() {
       startingRef.current = false;
       setIsStarting(false);
     }
-  }, [beginRun, playerName, refreshWeather]);
+  }, [beginRun, playerName, refreshWeather, unlockSound]);
 
   const handlePick = useCallback((point: GeoPoint) => {
     if (phaseRef.current !== 'guessing') return;
@@ -327,6 +344,7 @@ export default function App() {
     const roundResult = scoreGuess(currentRun.snapshot, currentRun.target, guess);
     resultRef.current = roundResult;
     setResult(roundResult);
+    playSound({ type: 'round', score: roundResult.total, noPin: roundResult.noPin });
 
     // Rounds bank plain base points; the run grade's multiplier is settled once at the end.
     const nextRun: RunState = {
@@ -347,7 +365,7 @@ export default function App() {
 
     phaseRef.current = 'revealing';
     setPhase('revealing');
-  }, []);
+  }, [playSound]);
 
   const endRun = useCallback(() => {
     const currentPhase = phaseRef.current;
@@ -386,11 +404,17 @@ export default function App() {
         });
         submitted = { name: currentRun.playerName, improved };
       }
+      playSound({
+        type: 'summary',
+        completed: settlement.completed,
+        tier: settlement.tier,
+        roundsPlayed: settlement.roundsPlayed,
+      });
     }
     setLastSubmission(submitted);
     phaseRef.current = 'summary';
     setPhase('summary');
-  }, [submitLeaderboardRun]);
+  }, [playSound, submitLeaderboardRun]);
 
   const nextRound = useCallback(() => {
     if (phaseRef.current !== 'revealing') return;
@@ -423,6 +447,7 @@ export default function App() {
     setResult(null);
     remainingRef.current = ROUND_MS;
     setRemainingMs(ROUND_MS);
+    lastTickSecondRef.current = 0;
     lockedRef.current = false;
     phaseRef.current = 'guessing';
     setPhase('guessing');
@@ -443,6 +468,7 @@ export default function App() {
     setPin(null);
     remainingRef.current = ROUND_MS;
     setRemainingMs(ROUND_MS);
+    lastTickSecondRef.current = 0;
     lockedRef.current = false;
   }, []);
 
@@ -491,6 +517,11 @@ export default function App() {
       const remaining = Math.max(0, deadline - performance.now());
       remainingRef.current = remaining;
       setRemainingMs(remaining);
+      const second = Math.ceil(remaining / 1000);
+      if (remaining > 0 && second <= 5 && second !== lastTickSecondRef.current) {
+        lastTickSecondRef.current = second;
+        playSound({ type: 'tick', seconds: second });
+      }
       if (remaining <= 0) {
         window.clearInterval(interval);
         lockIn();
@@ -501,7 +532,7 @@ export default function App() {
       window.clearInterval(interval);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [phase, run?.round, lockIn, leaderboardOpen]);
+  }, [phase, run?.round, lockIn, leaderboardOpen, playSound]);
 
   // Keyboard shortcuts: Enter locks in / advances when focus isn't on a control.
   useEffect(() => {
@@ -525,6 +556,22 @@ export default function App() {
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [lockIn, nextRound, leaderboardOpen]);
+
+  // Sound toggle shortcut: M works on every screen except while typing.
+  useEffect(() => {
+    const handleSoundKey = (event: KeyboardEvent): void => {
+      if (event.defaultPrevented || event.repeat || event.metaKey || event.ctrlKey || event.altKey) {
+        return;
+      }
+      if (event.key.toLowerCase() !== 'm') return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
+      event.preventDefault();
+      toggleSound();
+    };
+    window.addEventListener('keydown', handleSoundKey);
+    return () => window.removeEventListener('keydown', handleSoundKey);
+  }, [toggleSound]);
 
   // ---------------------------------------------------------------------------
   // Render
@@ -638,6 +685,8 @@ export default function App() {
           }}
           onRetry={handleRetry}
           onOpenLeaderboard={openLeaderboard}
+          soundEnabled={soundEnabled}
+          onToggleSound={toggleSound}
         />
       ) : null}
 
@@ -666,6 +715,8 @@ export default function App() {
           playerName={playerName}
           onClose={closeLeaderboard}
           onRetry={retryLeaderboard}
+          soundEnabled={soundEnabled}
+          onToggleSound={toggleSound}
         />
       ) : null}
     </div>
