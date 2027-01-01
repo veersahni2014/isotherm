@@ -1,8 +1,8 @@
 /**
- * Tiny MQTT 3.1.1 codec — only the packets the presence client needs
- * (CONNECT, CONNACK, SUBSCRIBE, SUBACK, PUBLISH QoS 0, PING, DISCONNECT).
- * Keeping it dependency-free holds the bundle small and makes every packet
- * easy to unit test.
+ * Tiny MQTT 3.1.1 codec — only the packets Isotherm needs
+ * (CONNECT, CONNACK, SUBSCRIBE, SUBACK, UNSUBSCRIBE, UNSUBACK, PUBLISH QoS 0,
+ * PING, DISCONNECT). Keeping it dependency-free holds the bundle small and
+ * makes every packet easy to unit test.
  */
 
 export const MQTT_PACKET = {
@@ -11,6 +11,8 @@ export const MQTT_PACKET = {
   PUBLISH: 3,
   SUBSCRIBE: 8,
   SUBACK: 9,
+  UNSUBSCRIBE: 10,
+  UNSUBACK: 11,
   PINGREQ: 12,
   PINGRESP: 13,
   DISCONNECT: 14,
@@ -94,27 +96,50 @@ export function encodeConnack(returnCode = 0): Uint8Array {
   return Uint8Array.from([0x20, 0x02, 0x00, returnCode & 0xff]);
 }
 
-/** SUBSCRIBE requesting QoS 0 for a single topic filter. */
-export function encodeSubscribe(packetId: number, topic: string): Uint8Array {
+/** SUBSCRIBE requesting QoS 0 for one or more topic filters. */
+export function encodeSubscribe(packetId: number, topic: string | string[]): Uint8Array {
   const id = Uint8Array.from([(packetId >> 8) & 0xff, packetId & 0xff]);
-  const requestedQos = Uint8Array.from([0x00]);
-  return frame(0x82, concat(id, encodeUtf8(topic), requestedQos));
+  const topics = Array.isArray(topic) ? topic : [topic];
+  const filters = topics.map((entry) => concat(encodeUtf8(entry), Uint8Array.from([0x00])));
+  return frame(0x82, concat(id, ...filters));
 }
 
-export function encodeSuback(packetId: number, returnCode = 0): Uint8Array {
-  return Uint8Array.from([
+/** SUBACK with one return code, or one return code per subscribed filter. */
+export function encodeSuback(packetId: number, returnCode: number | number[] = 0): Uint8Array {
+  const codes = Array.isArray(returnCode) ? returnCode : [returnCode];
+  return frame(
     0x90,
-    0x03,
-    (packetId >> 8) & 0xff,
-    packetId & 0xff,
-    returnCode & 0xff,
-  ]);
+    concat(
+      Uint8Array.from([(packetId >> 8) & 0xff, packetId & 0xff]),
+      Uint8Array.from(codes.map((code) => code & 0xff)),
+    ),
+  );
+}
+
+/** UNSUBSCRIBE for one or more topic filters (QoS 0 subscriptions). */
+export function encodeUnsubscribe(packetId: number, topic: string | string[]): Uint8Array {
+  const id = Uint8Array.from([(packetId >> 8) & 0xff, packetId & 0xff]);
+  const topics = Array.isArray(topic) ? topic : [topic];
+  return frame(0xa2, concat(id, ...topics.map((entry) => encodeUtf8(entry))));
+}
+
+export function encodeUnsuback(packetId: number): Uint8Array {
+  return Uint8Array.from([0xb0, 0x02, (packetId >> 8) & 0xff, packetId & 0xff]);
+}
+
+export interface PublishOptions {
+  /** Ask the broker to keep this message as the retained value for the topic. */
+  retain?: boolean;
 }
 
 /** PUBLISH with QoS 0 (no packet identifier, no acknowledgement). */
-export function encodePublish(topic: string, payload: string | Uint8Array): Uint8Array {
+export function encodePublish(
+  topic: string,
+  payload: string | Uint8Array,
+  options: PublishOptions = {},
+): Uint8Array {
   const body = typeof payload === 'string' ? encoder.encode(payload) : payload;
-  return frame(0x30, concat(encodeUtf8(topic), body));
+  return frame(options.retain ? 0x31 : 0x30, concat(encodeUtf8(topic), body));
 }
 
 export function encodePingreq(): Uint8Array {
@@ -186,6 +211,8 @@ export function decodePackets(buffer: Uint8Array, maxPacketBytes = 8192): Decode
 export interface DecodedPublish {
   topic: string;
   payload: Uint8Array;
+  /** True when the broker delivered this as a retained message. */
+  retained: boolean;
 }
 
 export function parsePublish(packet: MqttPacket): DecodedPublish | null {
@@ -195,5 +222,6 @@ export function parsePublish(packet: MqttPacket): DecodedPublish | null {
   return {
     topic: decodeText(packet.body.subarray(2, 2 + topicLength)),
     payload: packet.body.subarray(2 + topicLength),
+    retained: (packet.flags & 0x01) !== 0,
   };
 }

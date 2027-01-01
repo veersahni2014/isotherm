@@ -5,6 +5,7 @@ import {
   FlagIcon,
   MinusIcon,
   PlusIcon,
+  TrophyIcon,
 } from './Icons';
 
 const TIMER_RADIUS = 19;
@@ -45,7 +46,76 @@ interface TopBarProps {
   /** Grade of the running average so far, or null before the first round is scored. */
   pace: { tier: GradeTier; multiplier: number } | null;
   onlineCount: number | null;
+  /** undefined = leaderboard unavailable; null = live but unranked today. */
+  leaderboardRank: number | null | undefined;
+  onOpenLeaderboard: () => void;
   onEndRun: () => void;
+}
+
+/**
+ * One pill combines live presence with today's saved leaderboard rank so the
+ * narrow top bar stays uncrowded. Tapping it opens the full leaderboard.
+ */
+function LiveRankChip({
+  onlineCount,
+  leaderboardRank,
+  onOpenLeaderboard,
+}: {
+  onlineCount: number | null;
+  leaderboardRank: number | null | undefined;
+  onOpenLeaderboard: () => void;
+}) {
+  const showPlayers = onlineCount !== null && onlineCount > 0;
+  const showRank = leaderboardRank !== undefined;
+  if (!showPlayers && !showRank) return null;
+
+  const players = showPlayers
+    ? `${onlineCount} live ${onlineCount === 1 ? 'player' : 'players'}`
+    : '';
+  const rank =
+    leaderboardRank === undefined
+      ? ''
+      : leaderboardRank === null
+        ? 'unranked today'
+        : `today's rank: number ${leaderboardRank}`;
+  const label = `Open leaderboard. ${[players, rank].filter(Boolean).join('. ')}.`;
+  const titleParts = [
+    showPlayers ? players : '',
+    leaderboardRank === undefined
+      ? ''
+      : leaderboardRank === null
+        ? 'Unranked today'
+        : `Today #${leaderboardRank}`,
+  ].filter(Boolean);
+
+  return (
+    <button
+      type="button"
+      className="presence-chip live-rank-chip"
+      onClick={onOpenLeaderboard}
+      aria-label={label}
+      aria-haspopup="dialog"
+      title={titleParts.join(' · ')}
+    >
+      {showPlayers ? (
+        <>
+          <span className="live-dot" aria-hidden="true" />
+          <span className="presence-chip__text" aria-hidden="true">
+            {onlineCount} live
+          </span>
+        </>
+      ) : null}
+      {showRank ? (
+        <>
+          {showPlayers ? <span className="live-rank-chip__divider" aria-hidden="true" /> : null}
+          <TrophyIcon size={13} className="live-rank-chip__icon" />
+          <span className="live-rank-chip__rank" aria-hidden="true">
+            {leaderboardRank === null ? '—' : `#${leaderboardRank}`}
+          </span>
+        </>
+      ) : null}
+    </button>
+  );
 }
 
 export function TopBar({
@@ -54,6 +124,8 @@ export function TopBar({
   baseTotal,
   pace,
   onlineCount,
+  leaderboardRank,
+  onOpenLeaderboard,
   onEndRun,
 }: TopBarProps) {
   return (
@@ -66,9 +138,11 @@ export function TopBar({
         </span>
       </div>
       <div className="topbar__right">
-        {onlineCount !== null && onlineCount > 0 ? (
-          <PresenceBadge count={onlineCount} compact />
-        ) : null}
+        <LiveRankChip
+          onlineCount={onlineCount}
+          leaderboardRank={leaderboardRank}
+          onOpenLeaderboard={onOpenLeaderboard}
+        />
         <div className="score-chip" aria-live="polite" aria-atomic="true">
           <span className="score-chip__round">
             R{round}/{totalRounds}

@@ -11,6 +11,8 @@ import {
   encodePublish,
   encodeSubscribe,
   encodeSuback,
+  encodeUnsuback,
+  encodeUnsubscribe,
   encodeVarint,
   parsePublish,
   type MqttPacket,
@@ -80,6 +82,58 @@ describe('MQTT packet encoding', () => {
     const decoded = parsePublish(packets[0]);
     expect(decoded?.topic).toBe('isotherm/presence/v1/online');
     expect(decodeText(decoded!.payload)).toBe('{"i":"abc","h":1}');
+    expect(decoded?.retained).toBe(false);
+  });
+
+  it('sets and reads the PUBLISH retain flag without confusing it with QoS bits', () => {
+    const frame = encodePublish('isotherm/leaderboard/v1/score/a/abc', '{"v":1}', { retain: true });
+    const packet = decodePackets(frame).packets[0];
+    expect(packet.type).toBe(MQTT_PACKET.PUBLISH);
+    expect(packet.flags).toBe(0x01);
+    const decoded = parsePublish(packet);
+    expect(decoded?.retained).toBe(true);
+    expect(decodeText(decoded!.payload)).toBe('{"v":1}');
+  });
+
+  it('packs one or many topic filters into SUBSCRIBE and UNSUBSCRIBE', () => {
+    /** Pull MQTT UTF-8 strings (two-byte length prefix) off a packet body. */
+    const readFilters = (body: Uint8Array, trailingBytes: number): string[] => {
+      const filters: string[] = [];
+      let offset = 2;
+      while (offset < body.length) {
+        const length = (body[offset] << 8) | body[offset + 1];
+        offset += 2;
+        filters.push(decodeText(body.subarray(offset, offset + length)));
+        offset += length + trailingBytes;
+      }
+      return filters;
+    };
+
+    const subscribe = decodePackets(
+      encodeSubscribe(9, ['isotherm/a/+', 'isotherm/b/#']),
+    ).packets[0];
+    expect(subscribe.type).toBe(MQTT_PACKET.SUBSCRIBE);
+    expect(subscribe.flags).toBe(0x2);
+    expect(Array.from(subscribe.body.subarray(0, 2))).toEqual([0x00, 0x09]);
+    expect(readFilters(subscribe.body, 1)).toEqual(['isotherm/a/+', 'isotherm/b/#']);
+    expect(subscribe.body[subscribe.body.length - 1]).toBe(0);
+
+    expect(Array.from(encodeSuback(9, [0, 0x80]))).toEqual([
+      0x90,
+      0x04,
+      0x00,
+      0x09,
+      0x00,
+      0x80,
+    ]);
+
+    const unsubscribe = decodePackets(encodeUnsubscribe(11, ['isotherm/a/+', 'isotherm/b/#']))
+      .packets[0];
+    expect(unsubscribe.type).toBe(MQTT_PACKET.UNSUBSCRIBE);
+    expect(unsubscribe.flags).toBe(0x2);
+    expect(Array.from(unsubscribe.body.subarray(0, 2))).toEqual([0x00, 0x0b]);
+    expect(readFilters(unsubscribe.body, 0)).toEqual(['isotherm/a/+', 'isotherm/b/#']);
+    expect(Array.from(encodeUnsuback(11))).toEqual([0xb0, 0x02, 0x00, 0x0b]);
   });
 });
 

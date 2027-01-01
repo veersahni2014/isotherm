@@ -2,6 +2,7 @@ import type { Stats } from '../game/types';
 import { formatPoints } from '../game/grade';
 import { MAX_PLAYER_NAME_LENGTH, normalizePlayerName } from '../game/player';
 import { MAX_ROUNDS } from '../game/run';
+import type { LeaderboardState } from '../leaderboard/types';
 import { SAMPLE_COUNT } from '../weather/grid';
 import {
   ArrowRightIcon,
@@ -11,6 +12,7 @@ import {
   TimerIcon,
 } from './Icons';
 import { PresenceBadge } from './Hud';
+import { LeaderboardPreview } from './LeaderboardPreview';
 
 export type WeatherStatus = 'loading' | 'refreshing' | 'ready' | 'error';
 
@@ -30,11 +32,13 @@ interface LandingProps {
   stats: Stats;
   playerName: string;
   onlineCount: number | null;
+  leaderboard: LeaderboardState;
   isStarting: boolean;
   lastUpdatedLabel: string | null;
   onPlayerNameChange: (value: string) => void;
   onStart: () => void;
   onRetry: () => void;
+  onOpenLeaderboard: () => void;
 }
 
 const STEPS = [
@@ -65,11 +69,13 @@ export function Landing({
   stats,
   playerName,
   onlineCount,
+  leaderboard,
   isStarting,
   lastUpdatedLabel,
   onPlayerNameChange,
   onStart,
   onRetry,
+  onOpenLeaderboard,
 }: LandingProps) {
   const isBusy =
     isStarting ||
@@ -245,6 +251,12 @@ export function Landing({
               </p>
             ) : null}
           </form>
+
+          <LeaderboardPreview
+            leaderboard={leaderboard}
+            playerName={playerName}
+            onOpen={onOpenLeaderboard}
+          />
 
           <footer className="landing__footer">
             <span>ISOTHERM by Veer Sahni</span>

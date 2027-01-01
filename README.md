@@ -63,7 +63,8 @@ new bundle is live.
   **End run** early: the multiplier still applies to the rounds played (including the sub-1×
   penalty), but only completed five-round runs earn a letter grade and **best grade** credit.
   Your best run, best round, best grade and total runs live in `localStorage` (stats v2; the
-  old streak-era v1 records are cleared on first load).
+  old streak-era v1 records are cleared on first load). Only completed five-round runs with a
+  positive score enter the live leaderboard.
 
 ### Live players
 
@@ -72,6 +73,41 @@ backend: each open tab sends a small heartbeat every 10 seconds over WebSocket t
 EMQX MQTT broker (`wss://broker.emqx.io:8084/mqtt`, topic `isotherm/presence/v1/online`), and
 counts distinct peers heard from in the last 32 seconds (plus itself). The badge is hidden if
 the broker cannot be reached, and no personal data is sent — only a random per-tab id.
+
+### Live leaderboard
+
+The landing screen, in-game top bar and run summary all feed into a live leaderboard for the
+**best full five-round run** (the settled `base total × grade multiplier`, up to 10,000):
+
+- **Identity is the name only.** One row per name, matched case-insensitively after whitespace
+  and unicode normalisation; the highest score for that name wins. There are no accounts, so
+  two players using the same name share a row, and renaming starts a new row (the old one stays
+  until it rolls off).
+- **Three boards.** Today resets at 00:00 UTC, This week resets Monday 00:00 UTC, and All-time
+  keeps the best retained score. A run counts toward the UTC day/week in which it finishes.
+  Ties share a rank using standard competition ranking (1, 2, 2, 4).
+- **Where it appears.** A compact top-three preview with Today / This week / All-time pills sits
+  below the Start button on the landing screen. In game, the live dot pill in the top bar shows
+  the player count and today's saved rank (or `—` when unranked) and opens the full board.
+  Completing a full run adds your Today rank, gap to the next place and All-time rank to the
+  summary. The full-screen overlay shows a top-three podium and the top 50, pinning your own
+  row below the list when you are outside the top 50. Opening the overlay during a guessing
+  round pauses the 45-second timer and ignores the `Enter` shortcut until it closes.
+- **How it travels.** Still no backend: the browser connects to the same public EMQX broker
+  (`wss://broker.emqx.io:8084/mqtt`) with a second MQTT WebSocket. Each period keeps one
+  **retained** message per name under `isotherm/leaderboard/v1/score/{a|d|w}/...` with a compact
+  JSON payload (`v`, `n`, `s`, `r`, `t`). Clients subscribe to `a/+`, today's `d/{date}/+`,
+  this week's `w/{monday}/+` and a non-retained sync topic; on subscribe they receive the current
+  retained values immediately, keep only the highest valid score per name (1–10,000, exactly 5
+  rounds), and publish only their own improvements. A sync request makes online peers re-seed
+  their own bests if the broker has lost retained data; cached last-seen rows fill the UI while
+  connecting or offline. At UTC midnight/Monday the client unsubscribes from the expired topics
+  and clears those boards.
+- **Best-effort by design.** There is no server authority and no database: scores and names
+  are client-supplied, so anyone can publish a fake score or use another name, and the public
+  broker may drop retained messages at any time. The board is labelled simply “Live” and makes
+  no promise of permanence. Only the display name, score and completion timestamp are published
+  — no device ids, locations or other personal data.
 
 Map controls: drag to pan, pinch or scroll to zoom, tap to place a pin, drag the pin to
 fine-tune (it floats above your finger on touch screens). Keyboard: `Enter` locks in or moves
@@ -98,21 +134,26 @@ Weather data by Open-Meteo (CC BY 4.0). Map outlines from Natural Earth via `wor
 ## Tests
 
 ```bash
-npm test                             # Vitest unit tests (grid maths, projection/framing, scoring, grades + run settlement, targets, weather, names, MQTT + presence)
+npm test                             # Vitest unit tests (grid maths, projection/framing, scoring, grades, targets, weather, names, MQTT, presence, leaderboard rules + client)
 npx playwright install chromium      # once, if Chromium is not already available
-npm run test:e2e                     # Playwright: desktop + Pixel 7, weather + presence mocked
+npm run test:e2e                     # Playwright: desktop + Pixel 7, weather + MQTT mocked
 ```
 
 The E2E suite mocks the Open-Meteo endpoint with a deterministic synthetic planet and the
-presence broker with an in-memory MQTT server, so tests are hermetic. It covers a full round
-(pin → lock in → heatmap → next round → end run → menu), name entry (required, remembered in
-`localStorage`), grade chips and the settled run multiplier (including incomplete early-ended
-runs earning no letter grade and legacy v1 records being cleared), the live-player count in
-both placements and its hidden state when the broker fails, the five-round cap and summary,
-timer auto-submit, the weather error/retry path, rate-limit handling, and the stale-cache
-fallback. The full-round test also checks that the pin's reading is taken at the latitude
-under the tapped pixel and that the reveal camera keeps the pin, nearest match and their
-labels clear of the result sheet.
+broker with an in-memory MQTT server (QoS 0, wildcards, retained messages, unsubscribe and
+presence), so tests are hermetic. It covers a full round (pin → lock in → heatmap → next round
+→ end run → menu), name entry (required, remembered in `localStorage`), grade chips and the
+settled run multiplier (including incomplete early-ended runs earning no letter grade and
+legacy v1 records being cleared), the live-player count in both placements and its hidden
+state when the broker fails, the five-round cap and summary, timer auto-submit, the weather
+error/retry path, rate-limit handling, and the stale-cache fallback. The full-round test also
+checks that the pin's reading is taken at the latitude under the tapped pixel and that the
+reveal camera keeps the pin, nearest match and their labels clear of the result sheet.
+
+Leaderboard E2E coverage adds a shared two-context mock broker to verify the landing preview,
+top-three podium with ties, tab keyboard navigation, focus trap/restore, the top-50 cap with a
+pinned own row, a full five-round run publishing retained scores to another tab in real time,
+early-ended runs posting nothing, and the timer pausing while the overlay is open.
 
 Visual QA screenshots at several viewports (desktop, two phones, short landscape, tablet) can be
 generated with:
@@ -130,15 +171,16 @@ Screenshots go to `qa-shots/` unless `QA_OUT` is set.
 
 ```
 src/
-  App.tsx                  game phases, timer, run + stats state
-  components/              Landing, HUD, ResultSheet, SummaryModal, MapCanvas, icons
+  App.tsx                  game phases, timer, run + stats state, leaderboard wiring
+  components/              Landing, HUD, ResultSheet, SummaryModal, MapCanvas, Leaderboard* overlays, icons
   game/                    scoring, grades + run settlement, target selection, storage, player names, run limits, types
+  leaderboard/             UTC periods, topic protocol + validation, ranking, local cache
   weather/                 grid maths, Open-Meteo batching client
-  net/                     tiny MQTT 3.1.1 codec + presence client (live player count)
-  hooks/usePresence.ts     React hook wiring presence to visibility/online events
+  net/                     tiny MQTT 3.1.1 codec, presence client, leaderboard client
+  hooks/                   usePresence, useLeaderboard, useNow
   map/                     Three.js scene, base map texture, heatmap texture + shaders
   data/places.ts           overlay labels
   styles.css               design tokens and mobile-first layout
 tests/                     Vitest unit tests
-e2e/                       Playwright specs + mocked weather and presence broker
+e2e/                       Playwright specs + mocked weather and shared in-memory MQTT broker
 ```

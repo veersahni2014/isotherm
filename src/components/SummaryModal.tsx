@@ -1,5 +1,7 @@
 import type { Stats } from '../game/types';
 import { formatMultiplier, formatPoints, type RunSettlement } from '../game/grade';
+import type { RankGap } from '../leaderboard/ranking';
+import type { LeaderboardStatus } from '../leaderboard/types';
 import { MAX_ROUNDS } from '../game/run';
 import { ArrowRightIcon, TrophyIcon } from './Icons';
 
@@ -9,22 +11,119 @@ export interface SummaryData extends RunSettlement {
   startBestScore: number;
 }
 
+export interface SummaryLeaderboard {
+  status: LeaderboardStatus;
+  /** True only for a full five-round run with a score above zero. */
+  eligible: boolean;
+  roundsPlayed: number;
+  todayRank: number | null;
+  gap: RankGap | null;
+  allTimeRank: number | null;
+  /** This run set a new personal best for today. */
+  improvedToday: boolean;
+}
+
+interface LeaderboardStripProps {
+  leaderboard: SummaryLeaderboard;
+  onOpenLeaderboard: () => void;
+}
+
+function LeaderboardStrip({ leaderboard, onOpenLeaderboard }: LeaderboardStripProps) {
+  const viewButton = (
+    <button type="button" className="summary-lb__link" onClick={onOpenLeaderboard} aria-haspopup="dialog">
+      View board
+    </button>
+  );
+
+  if (!leaderboard.eligible) {
+    const hint =
+      leaderboard.roundsPlayed < MAX_ROUNDS
+        ? `Finish all ${MAX_ROUNDS} rounds to enter the live leaderboard.`
+        : 'A zero-point run does not enter the live leaderboard.';
+    return (
+      <div className="summary-lb summary-lb--hint" data-state="ineligible">
+        <TrophyIcon size={16} />
+        <p>{hint}</p>
+      </div>
+    );
+  }
+
+  if (leaderboard.status === 'offline') {
+    return (
+      <div className="summary-lb" data-state="offline">
+        <div className="summary-lb__top">
+          <span className="eyebrow">Live leaderboard</span>
+          <span className="summary-lb__tag">Offline</span>
+        </div>
+        <p className="summary-lb__pending">
+          This run is saved locally and will sync when you reconnect.
+        </p>
+        <div className="summary-lb__actions">{viewButton}</div>
+      </div>
+    );
+  }
+
+  if (leaderboard.status === 'connecting' || leaderboard.todayRank === null) {
+    return (
+      <div className="summary-lb" data-state="syncing">
+        <div className="summary-lb__top">
+          <span className="eyebrow">Live leaderboard</span>
+          <span className="summary-lb__tag">Syncing</span>
+        </div>
+        <p className="summary-lb__pending">Syncing this run to the live board…</p>
+      </div>
+    );
+  }
+
+  const gapText = leaderboard.gap
+    ? `${formatPoints(leaderboard.gap.points)} pts to #${leaderboard.gap.nextRank}`
+    : 'Top of the board today';
+
+  return (
+    <div className="summary-lb" data-state="ranked">
+      <div className="summary-lb__top">
+        <span className="eyebrow">Live leaderboard</span>
+        {leaderboard.improvedToday ? (
+          <span className="summary-lb__tag summary-lb__tag--new">New best today</span>
+        ) : null}
+      </div>
+      <div className="summary-lb__main">
+        <div className="summary-lb__rank">
+          <span>Today</span>
+          <strong>#{leaderboard.todayRank}</strong>
+        </div>
+        <div className="summary-lb__detail">
+          <strong>{gapText}</strong>
+          {leaderboard.allTimeRank !== null ? (
+            <span>All-time #{leaderboard.allTimeRank}</span>
+          ) : null}
+        </div>
+        {viewButton}
+      </div>
+    </div>
+  );
+}
+
 interface SummaryModalProps {
   playerName: string;
   summary: SummaryData;
   stats: Stats;
+  leaderboard: SummaryLeaderboard;
   isStarting: boolean;
   onPlayAgain: () => void;
   onMenu: () => void;
+  onOpenLeaderboard: () => void;
 }
 
 export function SummaryModal({
   playerName,
   summary,
   stats,
+  leaderboard,
   isStarting,
   onPlayAgain,
   onMenu,
+  onOpenLeaderboard,
 }: SummaryModalProps) {
   const {
     baseTotal,
@@ -136,6 +235,11 @@ export function SummaryModal({
               ) : null}
             </span>
           </p>
+
+          <LeaderboardStrip
+            leaderboard={leaderboard}
+            onOpenLeaderboard={onOpenLeaderboard}
+          />
 
           <div className="summary__actions">
             <button

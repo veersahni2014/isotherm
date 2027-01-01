@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { GeoPoint, GuessResult, RunState, Stats, WeatherSnapshot } from './game/types';
 import { scoreGuess } from './game/scoring';
 import { gradeOrdinal, gradeRun } from './game/grade';
@@ -16,14 +16,24 @@ import {
 import { normalizePlayerName } from './game/player';
 import { MAX_ROUNDS } from './game/run';
 import { usePresence } from './hooks/usePresence';
+import { useLeaderboard } from './hooks/useLeaderboard';
+import { nameKeyFor } from './leaderboard/protocol';
+import { findRanked, gapToNext, rankEntries } from './leaderboard/ranking';
+import type { PeriodKind } from './leaderboard/types';
 import { MapCanvas, type MapHandle } from './components/MapCanvas';
 import { Landing, type WeatherUiState } from './components/Landing';
 import { ActionBar, ObjectiveCard, TopBar, ZoomControls } from './components/Hud';
+import { LeaderboardOverlay } from './components/LeaderboardOverlay';
 import { ResultSheet } from './components/ResultSheet';
-import { SummaryModal } from './components/SummaryModal';
+import { SummaryModal, type SummaryLeaderboard } from './components/SummaryModal';
 import type { PixelRect } from './map/view';
 
 type Phase = 'menu' | 'guessing' | 'revealing' | 'summary';
+
+interface SubmittedRun {
+  name: string;
+  improved: PeriodKind[];
+}
 
 const ROUND_MS = 45_000;
 const TOTAL_BATCHES = buildBatches().length;
@@ -65,6 +75,27 @@ export default function App() {
   const [playerName, setPlayerName] = useState(() => loadPlayerName());
   const presence = usePresence();
   const onlineCount = presence.connected ? presence.count : null;
+  const {
+    submitRun: submitLeaderboardRun,
+    retry: retryLeaderboard,
+    ...leaderboardState
+  } = useLeaderboard();
+  const [leaderboardOpen, setLeaderboardOpen] = useState(false);
+  const [lastSubmission, setLastSubmission] = useState<SubmittedRun | null>(null);
+
+  const openLeaderboard = useCallback(() => setLeaderboardOpen(true), []);
+  const closeLeaderboard = useCallback(() => setLeaderboardOpen(false), []);
+
+  const playerKey = nameKeyFor(playerName);
+  const todayRanked = useMemo(() => rankEntries(leaderboardState.today), [leaderboardState.today]);
+  const allTimeRanked = useMemo(
+    () => rankEntries(leaderboardState.allTime),
+    [leaderboardState.allTime],
+  );
+  const hudRank =
+    leaderboardState.status === 'live' && playerKey
+      ? (findRanked(todayRanked, playerKey)?.rank ?? null)
+      : undefined;
 
   const [mapReady, setMapReady] = useState(false);
   const [mapError, setMapError] = useState<string | null>(null);
@@ -235,6 +266,7 @@ export default function App() {
     };
     runRef.current = nextRun;
     setRun(nextRun);
+    setLastSubmission(null);
     pinRef.current = null;
     setPin(null);
     resultRef.current = null;
@@ -312,6 +344,7 @@ export default function App() {
     const currentPhase = phaseRef.current;
     if (currentPhase !== 'guessing' && currentPhase !== 'revealing') return;
     const currentRun = runRef.current;
+    let submitted: SubmittedRun | null = null;
     if (currentRun) {
       const previousStats = statsRef.current;
       const settlement = gradeRun(currentRun.baseTotal, currentRun.roundsPlayed);
@@ -333,10 +366,22 @@ export default function App() {
       statsRef.current = nextStats;
       setStats(nextStats);
       saveStats(nextStats);
+
+      // Only full five-round runs with a positive settled score enter the
+      // leaderboard. Offline the client keeps the entry and publishes on reconnect.
+      if (settlement.roundsPlayed === MAX_ROUNDS && settlement.finalTotal > 0) {
+        const improved = submitLeaderboardRun({
+          name: currentRun.playerName,
+          roundsPlayed: settlement.roundsPlayed,
+          finalTotal: settlement.finalTotal,
+        });
+        submitted = { name: currentRun.playerName, improved };
+      }
     }
+    setLastSubmission(submitted);
     phaseRef.current = 'summary';
     setPhase('summary');
-  }, []);
+  }, [submitLeaderboardRun]);
 
   const nextRound = useCallback(() => {
     if (phaseRef.current !== 'revealing') return;
@@ -382,6 +427,7 @@ export default function App() {
     setPhase('menu');
     runRef.current = null;
     setRun(null);
+    setLastSubmission(null);
     resultRef.current = null;
     setResult(null);
     pinRef.current = null;
@@ -407,23 +453,26 @@ export default function App() {
 
   // ---------------------------------------------------------------------------
   // Round timer: 45 seconds of active guessing, paused while the tab is hidden
+  // or the full leaderboard overlay is open
   // ---------------------------------------------------------------------------
 
   useEffect(() => {
     if (phase !== 'guessing') return undefined;
 
     let deadline = performance.now() + Math.max(0, remainingRef.current);
-    let paused = document.hidden;
+    let tabPaused = document.hidden;
+    let paused = tabPaused || leaderboardOpen;
 
     const handleVisibility = (): void => {
-      if (document.hidden) {
-        if (!paused) {
-          remainingRef.current = Math.max(0, deadline - performance.now());
-          paused = true;
-        }
-      } else if (paused) {
-        paused = false;
+      tabPaused = document.hidden;
+      const nextPaused = tabPaused || leaderboardOpen;
+      if (nextPaused === paused) return;
+      if (nextPaused) {
+        remainingRef.current = Math.max(0, deadline - performance.now());
+        paused = true;
+      } else {
         deadline = performance.now() + remainingRef.current;
+        paused = false;
       }
     };
 
@@ -443,11 +492,12 @@ export default function App() {
       window.clearInterval(interval);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [phase, run?.round, lockIn]);
+  }, [phase, run?.round, lockIn, leaderboardOpen]);
 
   // Keyboard shortcuts: Enter locks in / advances when focus isn't on a control.
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent): void => {
+      if (leaderboardOpen) return;
       if (event.defaultPrevented || event.repeat || event.metaKey || event.ctrlKey || event.altKey) {
         return;
       }
@@ -465,7 +515,7 @@ export default function App() {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [lockIn, nextRound]);
+  }, [lockIn, nextRound, leaderboardOpen]);
 
   // ---------------------------------------------------------------------------
   // Render
@@ -476,11 +526,30 @@ export default function App() {
   const lastUpdatedLabel = snapshot ? formatSnapshotTime(snapshot.fetchedAt) : null;
   // The running pace is the grade of the average so far and its multiplier,
   // shown in the HUD as "A ×1.5" — it only settles when the run ends.
-  const paceSettlement = run && run.roundsPlayed > 0 ? gradeRun(run.baseTotal, run.roundsPlayed) : null;
+  const settlement = run ? gradeRun(run.baseTotal, run.roundsPlayed) : null;
   const pace =
-    paceSettlement && paceSettlement.tier !== null
-      ? { tier: paceSettlement.tier, multiplier: paceSettlement.multiplier }
+    settlement && settlement.roundsPlayed > 0 && settlement.tier !== null
+      ? { tier: settlement.tier, multiplier: settlement.multiplier }
       : null;
+
+  let summaryLeaderboard: SummaryLeaderboard | null = null;
+  if (run && settlement) {
+    const summaryKey = nameKeyFor(run.playerName);
+    const mineToday = findRanked(todayRanked, summaryKey);
+    const mineAllTime = findRanked(allTimeRanked, summaryKey);
+    summaryLeaderboard = {
+      status: leaderboardState.status,
+      eligible: settlement.roundsPlayed === MAX_ROUNDS && settlement.finalTotal > 0,
+      roundsPlayed: settlement.roundsPlayed,
+      todayRank: mineToday?.rank ?? null,
+      gap: gapToNext(todayRanked, summaryKey),
+      allTimeRank: mineAllTime?.rank ?? null,
+      improvedToday:
+        lastSubmission !== null &&
+        lastSubmission.name === run.playerName &&
+        lastSubmission.improved.includes('today'),
+    };
+  }
 
   return (
     <div className={`app app--${phase}`}>
@@ -506,6 +575,8 @@ export default function App() {
               baseTotal={run.baseTotal}
               pace={pace}
               onlineCount={onlineCount}
+              leaderboardRank={hudRank}
+              onOpenLeaderboard={openLeaderboard}
               onEndRun={endRun}
             />
             {phase === 'guessing' ? (
@@ -549,6 +620,7 @@ export default function App() {
           stats={stats}
           playerName={playerName}
           onlineCount={onlineCount}
+          leaderboard={leaderboardState}
           isStarting={isStarting}
           lastUpdatedLabel={lastUpdatedLabel}
           onPlayerNameChange={setPlayerName}
@@ -556,23 +628,35 @@ export default function App() {
             void handleStart();
           }}
           onRetry={handleRetry}
+          onOpenLeaderboard={openLeaderboard}
         />
       ) : null}
 
-      {phase === 'summary' && run ? (
+      {phase === 'summary' && run && settlement && summaryLeaderboard ? (
         <SummaryModal
           playerName={run.playerName}
           summary={{
-            ...gradeRun(run.baseTotal, run.roundsPlayed),
+            ...settlement,
             bestRound: run.bestRound,
             startBestScore: run.startBestScore,
           }}
           stats={stats}
+          leaderboard={summaryLeaderboard}
           isStarting={isStarting}
           onPlayAgain={() => {
             void handleStart();
           }}
           onMenu={backToMenu}
+          onOpenLeaderboard={openLeaderboard}
+        />
+      ) : null}
+
+      {leaderboardOpen ? (
+        <LeaderboardOverlay
+          leaderboard={leaderboardState}
+          playerName={playerName}
+          onClose={closeLeaderboard}
+          onRetry={retryLeaderboard}
         />
       ) : null}
     </div>
